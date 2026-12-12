@@ -33,7 +33,22 @@ object Images {
         MessageDigest.getInstance("MD5").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 
     private val coverDir by lazy { File(Yomu.app.cacheDir, "covers").apply { mkdirs() } }
-    val pageDir by lazy { File(Yomu.app.cacheDir, "pages").apply { mkdirs() } }
+    /**
+     * "pages2": the old cache named files only by chapter link + page number, so comics whose
+     * chapters share a link (e.g. "chapter-1") could show each other's pages. It is deleted.
+     */
+    val pageDir by lazy {
+        File(Yomu.app.cacheDir, "pages").takeIf { it.exists() }?.let { old -> runCatching { old.deleteRecursively() } }
+        File(Yomu.app.cacheDir, "pages2").apply { mkdirs() }
+    }
+
+    /**
+     * Cache name for a page. Besides the chapter and page number it includes the page's own
+     * address, which is different for every image, so two comics can never share a file.
+     * (page.url is used first because imageUrl may only be filled in later.)
+     */
+    private fun pageKey(source: HttpSource, chapterUrl: String, page: Page): String =
+        md5("${source.id}|$chapterUrl|${page.index}|${page.url.ifEmpty { page.imageUrl.orEmpty() }}")
 
     suspend fun cover(url: String, source: Source?, targetWidth: Int): Bitmap? {
         val key = "c|$url|$targetWidth"
@@ -58,15 +73,20 @@ object Images {
 
     /** Makes sure the image for [page] is on disk and returns the file. */
     suspend fun pageFile(source: HttpSource, chapterUrl: String, page: Page): File = withContext(Dispatchers.IO) {
-        val file = File(pageDir, md5("${source.id}|$chapterUrl|${page.index}"))
+        val file = File(pageDir, pageKey(source, chapterUrl, page))
         if (file.exists() && file.length() > 0) return@withContext file
         pageLimit.withPermit {
             if (file.exists() && file.length() > 0) return@withPermit
             if (page.imageUrl.isNullOrEmpty()) page.imageUrl = source.getImageUrl(page)
             source.getImage(page).use { response ->
-                val tmp = File(pageDir, file.name + ".tmp")
-                tmp.outputStream().use { out -> response.body.byteStream().copyTo(out) }
-                tmp.renameTo(file)
+                // Own temp file per download, so two downloads of the same page can't mix.
+                val tmp = File.createTempFile(file.name, ".tmp", pageDir)
+                try {
+                    tmp.outputStream().use { out -> response.body.byteStream().copyTo(out) }
+                    tmp.renameTo(file)
+                } finally {
+                    if (tmp.exists()) tmp.delete() // only left over if the download failed
+                }
             }
         }
         file

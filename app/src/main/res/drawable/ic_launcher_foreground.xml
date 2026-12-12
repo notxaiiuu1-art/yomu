@@ -1,17 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Original Yomu mark: an open book with a bookmark ribbon. -->
+<!-- Yomu mark, drawn by hand: a manga speech bubble with a "Y" and a few screentone dots. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:fillColor="#FF6B4A"
-        android:pathData="M30,38 C38,34 46,34 53,38 L53,74 C46,70 38,70 30,74 Z" />
-    <path
-        android:fillColor="#FFB199"
-        android:pathData="M55,38 C62,34 70,34 78,38 L78,74 C70,70 62,70 55,74 Z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M64,36 L70,36 L70,50 L67,47 L64,50 Z" />
+    <group android:pivotX="54" android:pivotY="52" android:scaleX="1.1" android:scaleY="1.1">
+        <path
+            android:fillColor="#F6EBDD"
+            android:pathData="M54,29 C69,29 81,38.5 81,50 C81,61.5 69,71 54,71 C50.5,71 47.2,70.5 44.2,69.6 L34,76 L36.5,66 C30.5,62.2 27,56.4 27,50 C27,38.5 39,29 54,29 Z" />
+        <path
+            android:pathData="M44.5,39.5 L54,51 L63.5,39.5 M54,51 L54,61.5"
+            android:strokeColor="#FF5A3C"
+            android:strokeWidth="7"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:fillColor="#FF5A3C"
+            android:pathData="M70.5,57 m-1.7,0 a1.7,1.7 0 1,0 3.4,0 a1.7,1.7 0 1,0 -3.4,0 M74.5,53 m-1.4,0 a1.4,1.4 0 1,0 2.8,0 a1.4,1.4 0 1,0 -2.8,0 M74.8,58.6 m-1.1,0 a1.1,1.1 0 1,0 2.2,0 a1.1,1.1 0 1,0 -2.2,0" />
+    </group>
 </vector>

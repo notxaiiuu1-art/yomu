@@ -157,9 +157,10 @@ class ReaderScreen(
         loading = true
         error = null
         pages = emptyList()
+        val ch = chapter
         scope.launch {
             try {
-                val list = withContext(Dispatchers.IO) { source.getPageList(chapter) }
+                val list = withContext(Dispatchers.IO) { source.getPageList(ch) }
                 check(list.isNotEmpty()) { "Dieses Kapitel hat keine Seiten" }
                 pages = list
                 current = initialPage.coerceIn(0, list.lastIndex)
@@ -168,7 +169,7 @@ class ReaderScreen(
                 strip.clear()
                 strip.addAll(list.mapIndexed { i, page -> StripPage(index, i, page) })
                 appendError = null
-                if (mode == ReaderMode.AUTO) mode = guessMode(list)
+                if (mode == ReaderMode.AUTO) mode = guessMode(ch, list)
                 preload(current)
             } catch (e: Throwable) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -180,10 +181,10 @@ class ReaderScreen(
     }
 
     /** Long-strip comics (manhwa / webtoons) read best vertically; everything else as pages. */
-    private suspend fun guessMode(list: List<Page>): ReaderMode {
+    private suspend fun guessMode(ch: SChapter, list: List<Page>): ReaderMode {
         val genre = manga.genre.orEmpty().lowercase()
         if (listOf("manhwa", "webtoon", "manhua", "long strip").any { it in genre }) return ReaderMode.WEBTOON
-        val probe = runCatching { Images.pageFile(source, chapter.url, list.first()) }.getOrNull()
+        val probe = runCatching { Images.pageFile(source, ch.url, list.first()) }.getOrNull()
             ?: return ReaderMode.PAGED_RTL
         val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
         android.graphics.BitmapFactory.decodeFile(probe.absolutePath, opts)
@@ -193,10 +194,13 @@ class ReaderScreen(
     private fun preload(from: Int) {
         preloadJob?.cancel()
         val list = pages
+        // Taken now: the reader may move to the next chapter while this runs, and these pages
+        // must still be stored under the chapter they belong to.
+        val chapterUrl = chapter.url
         val ahead = Yomu.prefs.preloadPages.get()
         preloadJob = scope.launch {
             for (i in from..minOf(from + ahead, list.lastIndex)) {
-                runCatching { Images.pageFile(source, chapter.url, list[i]) }
+                runCatching { Images.pageFile(source, chapterUrl, list[i]) }
             }
         }
     }
