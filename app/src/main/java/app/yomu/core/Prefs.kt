@@ -115,7 +115,8 @@ class Prefs(context: Context) {
     val webtoonGapDp = int("webtoon_gap", 0)
     val webtoonSidePadding = int("webtoon_side_padding", 0)
     val preloadPages = int("preload_pages", 6)
-    val downloadAhead = int("download_ahead", 2)
+    /** While reading, download this many following chapters (0 = off). */
+    val downloadAhead = int("download_ahead_v2", 0)
     val nightFilter = float("night_filter", 0f)
     val brightness = float("brightness", -1f)
     val autoScrollSpeed = float("auto_scroll_speed", 0f)
@@ -125,8 +126,6 @@ class Prefs(context: Context) {
     // Browse
     val languages = strings("languages", setOf("de", "en", "all"))
     val nsfwFilter = enum("nsfw_filter", NsfwFilter.HIDE)
-    /** Author page: only show uncensored versions. */
-    val uncensoredOnly = bool("uncensored_only", false)
     val pinnedSources = strings("pinned_sources", emptySet())
     val lastUsedSource = Pref(sp, "last_source", 0L, { k, d -> getLong(k, d) }, { k, v -> putLong(k, v) })
     val repos = strings("repos", setOf(KEIYOUSHI_INDEX))
@@ -178,6 +177,8 @@ class Prefs(context: Context) {
     val anilistClientId = string("anilist_client_id", "")
     val anilistToken = secret("anilist_token")
     val anilistSync = bool("anilist_sync", true)
+
+    val askedNotifications = bool("asked_notifications", false)
 
     /** "de" or "en". */
     val appLanguage = string("app_language", "de")

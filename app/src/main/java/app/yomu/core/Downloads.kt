@@ -142,6 +142,17 @@ object Downloads {
         if (comic.listFiles()?.none { it.isDirectory } == true) comic.deleteRecursively()
     }
 
+    /** Deletes every downloaded chapter of one comic. */
+    fun deleteComic(sourceId: Long, mangaUrl: String) {
+        val dir = comicDir(sourceId, mangaUrl)
+        val ids = dir.listFiles()?.mapNotNull { ch ->
+            runCatching { json.decodeFromString<ChapterInfo>(File(ch, "info.json").readText()) }.getOrNull()
+                ?.let { "${it.sourceId}|${it.chapterUrl}" }
+        }.orEmpty().toSet()
+        dir.deleteRecursively()
+        _done.update { it - ids }
+    }
+
     fun totalBytes(): Long = root.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
 
     private fun onUnmeteredNetwork(): Boolean {

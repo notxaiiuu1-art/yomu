@@ -30,6 +30,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import app.yomu.ui.screens.HomeScreen
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 
@@ -41,6 +43,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         applyHighRefreshRate()
+        askForNotifications()
+        openFromIntent(intent)
 
         setContent {
             YomuTheme {
@@ -72,6 +76,46 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        openFromIntent(intent)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Progress is written in batches; make sure nothing is lost when the app goes away.
+        Yomu.library.flush()
+    }
+
+    /** A "new chapters" notification was tapped: open that comic. */
+    private fun openFromIntent(intent: android.content.Intent?) {
+        val sourceId = intent?.getLongExtra(EXTRA_SOURCE, 0L) ?: return
+        val url = intent.getStringExtra(EXTRA_URL) ?: return
+        if (sourceId == 0L) return
+        val manga = eu.kanade.tachiyomi.source.model.SManga.create().apply {
+            this.url = url
+            title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
+            thumbnail_url = Yomu.library.favorite(sourceId, url)?.thumbnail
+        }
+        intent.removeExtra(EXTRA_SOURCE)
+        // On a cold start the extensions may not be loaded yet.
+        lifecycleScope.launch {
+            if (Yomu.extensions.installed.value.isEmpty()) Yomu.extensions.loadInstalled()
+            navigator.push(app.yomu.ui.screens.MangaScreen(sourceId, manga))
+        }
+    }
+
+    private val notificationPermission =
+        registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
+
+    /** Asked once, so new-chapter and download notifications can be shown. */
+    private fun askForNotifications() {
+        if (Yomu.prefs.askedNotifications.get()) return
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        Yomu.prefs.askedNotifications.set(true)
+        notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
     }
 
     /** After a crash, shows what went wrong once, with a button to copy it. */
@@ -157,6 +201,10 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        const val EXTRA_SOURCE = "yomu.source"
+        const val EXTRA_URL = "yomu.url"
+        const val EXTRA_TITLE = "yomu.title"
+
         private val volumeEvents = MutableSharedFlow<Int>(extraBufferCapacity = 4)
 
         /** +1 = next page, -1 = previous page. */
