@@ -115,6 +115,7 @@ dependencies {
 
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core)
+    implementation(libs.androidx.work)
 
     implementation(libs.coroutines.core)
     implementation(libs.coroutines.android)

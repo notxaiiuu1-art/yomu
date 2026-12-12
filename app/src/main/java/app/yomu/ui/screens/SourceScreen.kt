@@ -124,7 +124,7 @@ class SourceScreen(private val sourceId: Long) : Screen() {
                 hasNext = result.hasNextPage && result.mangas.isNotEmpty()
             } catch (e: Throwable) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                error = e.message ?: e.javaClass.simpleName
+                error = app.yomu.core.Errors.friendly(e)
             } finally {
                 loading = false
             }
@@ -136,6 +136,7 @@ class SourceScreen(private val sourceId: Long) : Screen() {
         val nav = LocalNavigator.current
         val context = LocalContext.current
         val columns by Yomu.prefs.gridColumns.flow.collectAsState()
+        val uncensoredOnly by Yomu.prefs.uncensoredOnly.flow.collectAsState()
         val src = source
 
         Scaffold(
@@ -200,6 +201,17 @@ class SourceScreen(private val sourceId: Long) : Screen() {
                             label = { Text("Neu") },
                         )
                     }
+                    FilterChip(
+                        selected = uncensoredOnly,
+                        onClick = { Yomu.prefs.uncensoredOnly.set(!uncensoredOnly) },
+                        label = { Text("Nur Uncensored") },
+                    )
+                }
+                // Lists only have titles (sometimes genres), so this goes by what they say.
+                val visible = if (uncensoredOnly) {
+                    items.filter { app.yomu.core.AuthorSearch.isUncensored(it.title, it.genre) }
+                } else {
+                    items
                 }
 
                 if (items.isEmpty() && error != null) {
@@ -222,7 +234,8 @@ class SourceScreen(private val sourceId: Long) : Screen() {
                         last >= gridState.layoutInfo.totalItemsCount - 6
                     }
                 }
-                LaunchedEffect(nearEnd, items.size) { if (nearEnd) loadMore() }
+                // With the uncensored filter few results stay visible; don't page through the whole site on its own.
+                LaunchedEffect(nearEnd, items.size) { if (nearEnd && (!uncensoredOnly || page < 6)) loadMore() }
 
                 LazyVerticalGrid(
                     state = gridState,
@@ -231,7 +244,15 @@ class SourceScreen(private val sourceId: Long) : Screen() {
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    itemsIndexed(items, key = { _, m -> m.url }) { _, manga ->
+                    if (uncensoredOnly && visible.isEmpty() && !loading) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Text(
+                                "Unter den ${items.size} geladenen Comics ist keiner als „Uncensored“ markiert.",
+                                modifier = Modifier.padding(16.dp),
+                            )
+                        }
+                    }
+                    itemsIndexed(visible, key = { _, m -> m.url }) { _, manga ->
                         MangaCard(
                             title = manga.title,
                             cover = manga.thumbnail_url,
@@ -239,6 +260,13 @@ class SourceScreen(private val sourceId: Long) : Screen() {
                             badge = if (Yomu.library.isFavorite(sourceId, manga.url)) "♥" else null,
                             onClick = { nav.push(MangaScreen(sourceId, manga)) },
                         )
+                    }
+                    if (uncensoredOnly && hasNext && !loading && error == null && page >= 6) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                                TextButton(onClick = { loadMore() }) { Text("Weiter suchen") }
+                            }
+                        }
                     }
                     if (loading || error != null) {
                         item(span = { GridItemSpan(maxLineSpan) }) {

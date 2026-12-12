@@ -41,6 +41,35 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.yomu.Yomu
+import app.yomu.core.AuthorSearch
+import app.yomu.core.Downloads
+import app.yomu.core.LibrarySearch
+import app.yomu.core.LibrarySort
+import app.yomu.core.SavedManga
+import app.yomu.ui.CoverImage
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.draw.clip
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import app.yomu.ui.LocalNavigator
 import app.yomu.ui.MangaCard
 import app.yomu.ui.Screen
@@ -102,13 +131,47 @@ private class RecentRead(
 @Composable
 private fun LibraryTab(onBrowse: () -> Unit, gridState: LazyGridState) {
     val nav = LocalNavigator.current
+    val prefs = Yomu.prefs
     val favorites by Yomu.library.favorites.collectAsState()
     val progress by Yomu.library.progress.collectAsState()
+    val categories by Yomu.library.categories.collectAsState()
     val installed by Yomu.extensions.installed.collectAsState()
-    val columns by Yomu.prefs.gridColumns.flow.collectAsState()
+    val columns by prefs.gridColumns.flow.collectAsState()
+    val sort by prefs.librarySort.flow.collectAsState()
+    val ascending by prefs.librarySortAscending.flow.collectAsState()
+    val unreadOnly by prefs.libraryUnreadOnly.flow.collectAsState()
+    val downloadedOnly by prefs.libraryDownloadedOnly.flow.collectAsState()
+    val uncensoredOnly by prefs.uncensoredOnly.flow.collectAsState()
+    val showUnread by prefs.showUnreadBadge.flow.collectAsState()
+    val done by Downloads.done.collectAsState()
+    var downloadedComics by remember { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(done) {
+        downloadedComics = withContext(Dispatchers.IO) {
+            Downloads.comics().map { Yomu.library.key(it.sourceId, it.mangaUrl) }.toSet()
+        }
+    }
+    var category by remember { mutableStateOf<String?>(null) }
+    if (category != null && category !in categories) category = null
+    var sortMenu by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<SavedManga?>(null) }
 
-    val sorted = favorites.sortedByDescending {
-        maxOf(progress[Yomu.library.key(it.sourceId, it.url)]?.lastReadAt ?: 0L, it.addedAt)
+    fun lastRead(m: SavedManga) = progress[Yomu.library.key(m.sourceId, m.url)]?.lastReadAt ?: 0L
+
+    val shown = remember(favorites, progress, sort, ascending, unreadOnly, downloadedOnly, uncensoredOnly, category, downloadedComics) {
+        val filtered = favorites.filter { m ->
+            (category == null || category in m.categories) &&
+                (!unreadOnly || Yomu.library.unreadCount(m) > 0) &&
+                (!downloadedOnly || Yomu.library.key(m.sourceId, m.url) in downloadedComics) &&
+                (!uncensoredOnly || AuthorSearch.isUncensored(m.title, m.genre, m.description))
+        }
+        val sorted = when (sort) {
+            LibrarySort.LAST_READ -> filtered.sortedByDescending { maxOf(lastRead(it), it.addedAt) }
+            LibrarySort.UNREAD -> filtered.sortedByDescending { Yomu.library.unreadCount(it) }
+            LibrarySort.TITLE -> filtered.sortedBy { LibrarySearch.fold(it.title) }
+            LibrarySort.ADDED -> filtered.sortedByDescending { it.addedAt }
+            LibrarySort.UPDATED -> filtered.sortedByDescending { it.lastChapterAt }
+        }
+        if (ascending) sorted.reversed() else sorted
     }
 
     // Last read comics, saved or not. Older history entries only have a title if the comic is saved.
@@ -129,6 +192,17 @@ private fun LibraryTab(onBrowse: () -> Unit, gridState: LazyGridState) {
 
     fun sourceOf(id: Long) = installed.firstNotNullOfOrNull { ext -> ext.sources.firstOrNull { it.id == id } }
 
+    fun openComic(sourceId: Long, url: String, title: String, thumbnail: String?, resume: Boolean = false) {
+        val manga = SManga.create().apply {
+            this.url = url
+            this.title = title
+            thumbnail_url = thumbnail
+        }
+        nav.push(MangaScreen(sourceId, manga, resume = resume))
+    }
+
+    editing?.let { m -> CategoryDialog(m, categories) { editing = null } }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -138,12 +212,33 @@ private fun LibraryTab(onBrowse: () -> Unit, gridState: LazyGridState) {
                         IconButton(onClick = { nav.push(LibrarySearchScreen()) }) {
                             Icon(Icons.Filled.Search, "Bibliothek durchsuchen")
                         }
+                        Box {
+                            IconButton(onClick = { sortMenu = true }) { Icon(Icons.AutoMirrored.Filled.List, "Sortieren") }
+                            DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                                LibrarySort.entries.forEach { s ->
+                                    DropdownMenuItem(
+                                        text = { Text(s.label) },
+                                        leadingIcon = { if (s == sort) Icon(Icons.Filled.Check, null) },
+                                        onClick = {
+                                            prefs.librarySort.set(s)
+                                            sortMenu = false
+                                        },
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("Umgekehrt") },
+                                    leadingIcon = { if (ascending) Icon(Icons.Filled.Check, null) },
+                                    onClick = { prefs.librarySortAscending.set(!ascending) },
+                                )
+                            }
+                        }
                     }
+                    IconButton(onClick = { nav.push(HistoryScreen()) }) { Icon(Icons.Filled.DateRange, "Verlauf") }
                 },
             )
         },
     ) { padding ->
-        if (sorted.isEmpty() && recent.isEmpty()) {
+        if (favorites.isEmpty() && recent.isEmpty()) {
             Column(
                 Modifier.fillMaxSize().padding(padding).padding(32.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
@@ -161,26 +256,26 @@ private fun LibraryTab(onBrowse: () -> Unit, gridState: LazyGridState) {
         LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Fixed(columns),
-            contentPadding = PaddingValues(12.dp, 12.dp, 12.dp, 24.dp),
+            contentPadding = PaddingValues(12.dp, 4.dp, 12.dp, 24.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.padding(padding),
         ) {
-            if (recent.isNotEmpty()) {
+            recent.firstOrNull()?.let { r ->
+                item(key = "continue", span = { GridItemSpan(maxLineSpan) }) {
+                    ContinueCard(r, sourceOf(r.sourceId)) { openComic(r.sourceId, r.url, r.title, r.thumbnail, resume = true) }
+                }
+            }
+            if (recent.size > 1) {
                 item(key = "recent", span = { GridItemSpan(maxLineSpan) }) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Zuletzt gelesen", style = MaterialTheme.typography.titleMedium)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(recent, key = { "${it.sourceId}|${it.url}" }) { r ->
+                            items(recent.drop(1), key = { "${it.sourceId}|${it.url}" }) { r ->
                                 Column(Modifier.width(112.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     // Tapping continues reading right where you stopped.
                                     MangaCard(title = r.title, cover = r.thumbnail, source = sourceOf(r.sourceId), badge = "▶") {
-                                        val manga = SManga.create().apply {
-                                            url = r.url
-                                            title = r.title
-                                            thumbnail_url = r.thumbnail
-                                        }
-                                        nav.push(MangaScreen(r.sourceId, manga, resume = true))
+                                        openComic(r.sourceId, r.url, r.title, r.thumbnail, resume = true)
                                     }
                                     Text(
                                         listOfNotNull(r.chapterName, "S. ${r.page + 1}").joinToString(" · "),
@@ -192,33 +287,162 @@ private fun LibraryTab(onBrowse: () -> Unit, gridState: LazyGridState) {
                                 }
                             }
                         }
-                        if (sorted.isNotEmpty()) {
+                    }
+                }
+            }
+            if (favorites.isNotEmpty()) {
+                item(key = "filters", span = { GridItemSpan(maxLineSpan) }) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Gespeichert", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item {
+                                FilterChip(
+                                    selected = uncensoredOnly,
+                                    onClick = { prefs.uncensoredOnly.set(!uncensoredOnly) },
+                                    label = { Text("Nur Uncensored") },
+                                )
+                            }
+                            item {
+                                FilterChip(
+                                    selected = unreadOnly,
+                                    onClick = { prefs.libraryUnreadOnly.set(!unreadOnly) },
+                                    label = { Text("Ungelesen") },
+                                )
+                            }
+                            item {
+                                FilterChip(
+                                    selected = downloadedOnly,
+                                    onClick = { prefs.libraryDownloadedOnly.set(!downloadedOnly) },
+                                    label = { Text("Heruntergeladen") },
+                                )
+                            }
+                        }
+                        if (categories.isNotEmpty()) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                item {
+                                    FilterChip(selected = category == null, onClick = { category = null }, label = { Text("Alle") })
+                                }
+                                items(categories, key = { "cat-$it" }) { c ->
+                                    FilterChip(
+                                        selected = category == c,
+                                        onClick = { category = if (category == c) null else c },
+                                        label = { Text(c) },
+                                    )
+                                }
+                            }
+                        }
+                        if (shown.isEmpty()) {
                             Text(
-                                "Gespeichert",
-                                style = MaterialTheme.typography.titleMedium,
-                                modifier = Modifier.padding(top = 8.dp),
+                                if (uncensoredOnly) "Kein Comic in der Bibliothek ist als „Uncensored“ markiert." else "Nichts passt zu den Filtern.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 16.dp),
                             )
                         }
                     }
                 }
             }
-            items(sorted, key = { "${it.sourceId}|${it.url}" }) { saved ->
-                val p = progress[Yomu.library.key(saved.sourceId, saved.url)]
+            items(shown, key = { "${it.sourceId}|${it.url}" }) { saved ->
+                val unread = if (showUnread) Yomu.library.unreadCount(saved) else 0
                 MangaCard(
                     title = saved.title,
                     cover = saved.thumbnail,
                     source = sourceOf(saved.sourceId),
-                    badge = p?.lastChapterName?.let { "▶" },
-                    onClick = {
-                        val manga = SManga.create().apply {
-                            url = saved.url
-                            title = saved.title
-                            thumbnail_url = saved.thumbnail
-                        }
-                        nav.push(MangaScreen(saved.sourceId, manga))
-                    },
+                    badge = if (unread > 0) "$unread" else null,
+                    onLongClick = { editing = saved },
+                    onClick = { openComic(saved.sourceId, saved.url, saved.title, saved.thumbnail) },
                 )
+            }
+            if (favorites.isNotEmpty()) {
+                item(key = "hint", span = { GridItemSpan(maxLineSpan) }) {
+                    Text(
+                        "Lange drücken: Kategorien",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
             }
         }
     }
+}
+
+/** Big card for the comic read last: one tap and you're back on the page. */
+@Composable
+private fun ContinueCard(r: RecentRead, source: eu.kanade.tachiyomi.source.Source?, onClick: () -> Unit) {
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            CoverImage(r.thumbnail, source, Modifier.width(64.dp).height(96.dp).clip(RoundedCornerShape(8.dp)))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Weiterlesen", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                Text(r.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    listOfNotNull(r.chapterName, "Seite ${r.page + 1}").joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(Icons.Filled.PlayArrow, "Weiterlesen", tint = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+/** Put a comic into categories (folders), or make a new one. */
+@Composable
+private fun CategoryDialog(m: SavedManga, categories: List<String>, onDismiss: () -> Unit) {
+    var chosen by remember { mutableStateOf(m.categories) }
+    var newName by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Kategorien") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(m.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
+                categories.forEach { c ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = c in chosen, onCheckedChange = { chosen = if (it) chosen + c else chosen - c })
+                        Text(c, modifier = Modifier.weight(1f))
+                        IconButton(onClick = {
+                            Yomu.library.deleteCategory(c)
+                            chosen = chosen - c
+                        }) { Icon(Icons.Filled.Delete, "Kategorie löschen") }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = newName,
+                        onValueChange = { newName = it },
+                        label = { Text("Neue Kategorie") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = {
+                        val n = newName.trim()
+                        if (n.isNotEmpty()) {
+                            Yomu.library.addCategory(n)
+                            chosen = chosen + n
+                            newName = ""
+                        }
+                    }) { Icon(Icons.Filled.Add, "Hinzufügen") }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val n = newName.trim()
+                val final = if (n.isNotEmpty()) {
+                    Yomu.library.addCategory(n)
+                    chosen + n
+                } else {
+                    chosen
+                }
+                Yomu.library.setCategories(m.sourceId, m.url, final)
+                onDismiss()
+            }) { Text("Speichern") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } },
+    )
 }

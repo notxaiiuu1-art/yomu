@@ -76,7 +76,15 @@ import app.yomu.ai.PageScript
 import app.yomu.ai.Speaker
 import app.yomu.ai.SpokenLine
 import app.yomu.ai.VoiceCasting
+import app.yomu.core.Downloads
+import app.yomu.core.Errors
 import app.yomu.core.Images
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import app.yomu.core.ReaderMode
 import app.yomu.ui.LocalNavigator
 import app.yomu.ui.MainActivity
@@ -113,7 +121,9 @@ class ReaderScreen(
     private var loading by mutableStateOf(true)
     private var error by mutableStateOf<String?>(null)
     private var menu by mutableStateOf(false)
-    private var mode by mutableStateOf(Yomu.prefs.readerMode.get())
+    // Each comic remembers its own reading mode; new comics start with the default.
+    private var mode by mutableStateOf(Yomu.library.readerModeOf(source.id, manga.url) ?: Yomu.prefs.readerMode.get())
+    private var autoScrolling by mutableStateOf(false)
     private var current by mutableIntStateOf(0)
     private var initialPage = startPage
     private var preloadJob: Job? = null
@@ -153,6 +163,27 @@ class ReaderScreen(
         load()
     }
 
+    /** Downloaded chapters are read from the phone; everything else from the site. */
+    private suspend fun pageList(ch: SChapter): List<Page> =
+        Downloads.localPages(source.id, manga.url, ch.url) ?: source.getPageList(ch)
+
+    /** After leaving a chapter: optionally delete its download if it was read. */
+    private fun leftChapter(i: Int) {
+        if (!Yomu.prefs.deleteAfterRead.get() || i !in chapters.indices) return
+        val ch = chapters[i]
+        if (ch.url in Yomu.library.progressOf(source.id, manga.url).read && Downloads.isDownloaded(source.id, ch.url)) {
+            Downloads.delete(source.id, manga.url, listOf(ch.url))
+        }
+    }
+
+    /** "Download ahead" setting: while reading, keep the next few chapters on the phone. */
+    private fun downloadAhead() {
+        val n = Yomu.prefs.downloadAhead.get()
+        if (n <= 0) return
+        val next = chapters.drop(index + 1).take(n)
+        if (next.isNotEmpty()) Downloads.enqueue(source, manga.url, manga.title, manga.thumbnail_url, next)
+    }
+
     private fun load() {
         loading = true
         error = null
@@ -160,7 +191,7 @@ class ReaderScreen(
         val ch = chapter
         scope.launch {
             try {
-                val list = withContext(Dispatchers.IO) { source.getPageList(ch) }
+                val list = withContext(Dispatchers.IO) { pageList(ch) }
                 check(list.isNotEmpty()) { "Dieses Kapitel hat keine Seiten" }
                 pages = list
                 current = initialPage.coerceIn(0, list.lastIndex)
@@ -171,9 +202,10 @@ class ReaderScreen(
                 appendError = null
                 if (mode == ReaderMode.AUTO) mode = guessMode(ch, list)
                 preload(current)
+                downloadAhead()
             } catch (e: Throwable) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                error = e.message ?: e.javaClass.simpleName
+                error = Errors.friendly(e)
             } finally {
                 loading = false
             }
@@ -215,7 +247,7 @@ class ReaderScreen(
         scope.launch {
             try {
                 val nextChapter = chapters[next]
-                val list = withContext(Dispatchers.IO) { source.getPageList(nextChapter) }
+                val list = withContext(Dispatchers.IO) { pageList(nextChapter) }
                 if (list.isNotEmpty()) {
                     chapterPages[next] = list
                     strip.addAll(list.mapIndexed { i, page -> StripPage(next, i, page) })
@@ -225,7 +257,7 @@ class ReaderScreen(
                 }
             } catch (e: Throwable) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                appendError = e.message ?: e.javaClass.simpleName
+                appendError = Errors.friendly(e)
             } finally {
                 appending = false
             }
@@ -240,10 +272,14 @@ class ReaderScreen(
             // Crossing a chapter border: the previous chapter counts as read.
             if (item.chapterIndex > index) {
                 Yomu.library.saveProgress(
-                    source.id, manga.url, chapter.url, chapter.name, pages.lastIndex, true, manga.title, manga.thumbnail_url,
+                    source.id, manga.url, chapter.url, chapter.name, pages.lastIndex, Yomu.prefs.markReadOnFinish.get(),
+                    manga.title, manga.thumbnail_url,
                 )
             }
+            val left = index
             index = item.chapterIndex
+            leftChapter(left)
+            downloadAhead()
             pages = chapterPages[index].orEmpty()
         }
         onPageChanged(item.pageIndex)
@@ -253,13 +289,14 @@ class ReaderScreen(
         if (pages.isEmpty()) return
         current = page
         preload(page)
-        val finished = page >= pages.lastIndex
+        val finished = page >= pages.lastIndex && Yomu.prefs.markReadOnFinish.get()
         Yomu.library.saveProgress(
             source.id, manga.url, chapter.url, chapter.name, page, finished, manga.title, manga.thumbnail_url,
         )
     }
 
     override fun onDispose() {
+        leftChapter(index)
         aiJob?.cancel()
         Yomu.readAloud.stop()
         super.onDispose()
@@ -564,7 +601,9 @@ class ReaderScreen(
 
     private fun goTo(newIndex: Int) {
         if (newIndex !in chapters.indices) return
+        val left = index
         index = newIndex
+        leftChapter(left)
         initialPage = 0
         load()
     }
@@ -615,8 +654,31 @@ class ReaderScreen(
                 )
             }
 
+            val night by Yomu.prefs.nightFilter.flow.collectAsState()
+            if (night > 0f) {
+                // Warm dark tint on top of the pages; touches go through.
+                Box(Modifier.fillMaxSize().background(Color(0xFF1A0E00).copy(alpha = night.coerceIn(0f, 0.85f))))
+            }
+            ScreenBrightness()
+
             if (menu) Menu(onBack = { nav.pop() })
             if (castDialog) CastDialog()
+        }
+    }
+
+    /** Own brightness while reading (-1 = like the system), back to normal when leaving. */
+    @Composable
+    private fun ScreenBrightness() {
+        val brightness by Yomu.prefs.brightness.flow.collectAsState()
+        val activity = LocalContext.current as? android.app.Activity ?: return
+        DisposableEffect(brightness) {
+            val window = activity.window
+            window.attributes = window.attributes.also {
+                it.screenBrightness = if (brightness < 0f) -1f else brightness.coerceIn(0.02f, 1f)
+            }
+            onDispose {
+                window.attributes = window.attributes.also { it.screenBrightness = -1f }
+            }
         }
     }
 
@@ -666,6 +728,25 @@ class ReaderScreen(
                 state.animateScrollBy(dir * state.layoutInfo.viewportSize.height * 0.8f)
             }
         }
+        // Auto-scroll: moves the strip at the chosen speed until it is switched off or the menu opens.
+        val speed by Yomu.prefs.autoScrollSpeed.flow.collectAsState()
+        val density = LocalDensity.current.density
+        LaunchedEffect(autoScrolling, menu, speed) {
+            if (!autoScrolling || menu) return@LaunchedEffect
+            val dpPerSecond = if (speed > 0f) speed else 60f
+            var last = withFrameNanos { it }
+            while (true) {
+                val now = withFrameNanos { it }
+                val px = dpPerSecond * density * (now - last) / 1_000_000_000f
+                last = now
+                if (state.scrollBy(px) == 0f && !state.canScrollForward) {
+                    autoScrolling = false
+                    break
+                }
+            }
+        }
+        val gap by Yomu.prefs.webtoonGapDp.flow.collectAsState()
+        val side by Yomu.prefs.webtoonSidePadding.flow.collectAsState()
 
         BoxWithConstraints(
             Modifier
@@ -699,6 +780,8 @@ class ReaderScreen(
             val widthPx = with(LocalDensity.current) { maxWidth.roundToPx() }
             LazyColumn(
                 state = state,
+                verticalArrangement = Arrangement.spacedBy(gap.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = side.dp),
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -756,8 +839,27 @@ class ReaderScreen(
         val rtl = mode == ReaderMode.PAGED_RTL
         val invert = Yomu.prefs.invertTapZones.get()
 
+        val haptics = LocalHapticFeedback.current
         LaunchedEffect(pager) {
-            snapshotFlow { pager.currentPage }.distinctUntilChanged().collect { onPageChanged(it.coerceAtMost(list.lastIndex)) }
+            var first = true
+            snapshotFlow { pager.currentPage }.distinctUntilChanged().collect {
+                if (!first && Yomu.prefs.hapticFeedback.get()) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                first = false
+                onPageChanged(it.coerceAtMost(list.lastIndex))
+            }
+        }
+        val turnAnimation by Yomu.prefs.pageTurnAnimation.flow.collectAsState()
+        /** Pages turn like the sides of a cube (setting "Blätter-Animation"). */
+        fun Modifier.pageTurn(i: Int): Modifier = if (!turnAnimation) this else graphicsLayer {
+            val p = ((i - pager.currentPage) - pager.currentPageOffsetFraction).coerceIn(-1f, 1f)
+            if (p == 0f) return@graphicsLayer
+            cameraDistance = 14f * density
+            val dir = if (rtl) -1f else 1f
+            // Turn around the edge the two pages share.
+            transformOrigin = TransformOrigin(if (p * dir > 0f) 0f else 1f, 0.5f)
+            rotationY = 55f * p * dir
+            val fade = 1f - 0.35f * kotlin.math.abs(p)
+            alpha = fade
         }
         LaunchedEffect(Unit) {
             pageCommands.collect { cmd ->
@@ -797,7 +899,7 @@ class ReaderScreen(
                     reverseLayout = rtl,
                     beyondViewportPageCount = 1,
                     modifier = Modifier.fillMaxSize(),
-                ) { pageContent(it) }
+                ) { Box(Modifier.fillMaxSize().pageTurn(it)) { pageContent(it) } }
             }
         }
     }
@@ -863,7 +965,7 @@ class ReaderScreen(
                 bitmap = Images.pageBitmap(file, widthPx) ?: error("Bild kann nicht gelesen werden")
             } catch (e: Throwable) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                failed = e.message ?: e.javaClass.simpleName
+                failed = Errors.friendly(e)
             }
         }
 
@@ -962,6 +1064,16 @@ class ReaderScreen(
                         valueRange = 0f..pages.lastIndex.toFloat(),
                     )
                 }
+                ReaderLightControls()
+                if (isWebtoon) {
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = {
+                            autoScrolling = !autoScrolling
+                            if (autoScrolling) menu = false
+                        },
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                    ) { Text(if (autoScrolling) "⏸ Auto-Scroll stoppen" else "⏬ Auto-Scroll starten") }
+                }
                 androidx.compose.material3.OutlinedButton(
                     onClick = ::openCasting,
                     modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
@@ -976,10 +1088,56 @@ class ReaderScreen(
                         ReaderMode.PAGED_LTR to "Comic →",
                         ReaderMode.PAGED_VERTICAL to "Vertikal",
                     ).forEach { (m, label) ->
-                        FilterChip(selected = mode == m, onClick = { mode = m }, label = { Text(label) })
+                        FilterChip(
+                            selected = mode == m,
+                            onClick = {
+                                mode = m
+                                Yomu.library.setReaderMode(source.id, manga.url, m)
+                            },
+                            label = { Text(label) },
+                        )
                     }
                 }
             }
+        }
+    }
+}
+
+/** Brightness, night filter and auto-scroll speed, in the reader menu. */
+@Composable
+private fun ReaderLightControls() {
+    val prefs = Yomu.prefs
+    val brightness by prefs.brightness.flow.collectAsState()
+    val night by prefs.nightFilter.flow.collectAsState()
+    val speed by prefs.autoScrollSpeed.flow.collectAsState()
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("☀", color = Color.White, modifier = Modifier.padding(end = 8.dp))
+            Slider(
+                value = if (brightness < 0f) 0.5f else brightness,
+                onValueChange = { prefs.brightness.set(it.coerceIn(0.02f, 1f)) },
+                valueRange = 0.02f..1f,
+                modifier = Modifier.weight(1f),
+            )
+            FilterChip(
+                selected = brightness < 0f,
+                onClick = { prefs.brightness.set(if (brightness < 0f) 0.5f else -1f) },
+                label = { Text("Auto") },
+                modifier = Modifier.padding(start = 8.dp),
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("🌙", color = Color.White, modifier = Modifier.padding(end = 8.dp))
+            Slider(value = night, onValueChange = { prefs.nightFilter.set(it) }, valueRange = 0f..0.8f, modifier = Modifier.weight(1f))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("⏬", color = Color.White, modifier = Modifier.padding(end = 8.dp))
+            Slider(
+                value = if (speed > 0f) speed else 60f,
+                onValueChange = { prefs.autoScrollSpeed.set(it) },
+                valueRange = 15f..300f,
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 }

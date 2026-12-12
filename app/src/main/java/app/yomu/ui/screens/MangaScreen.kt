@@ -67,6 +67,12 @@ import app.yomu.Yomu
 import app.yomu.core.SavedManga
 import app.yomu.ui.CoverImage
 import app.yomu.ui.ErrorBox
+import app.yomu.core.ChapterCache
+import app.yomu.core.Downloads
+import app.yomu.core.Errors
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import app.yomu.ui.LocalNavigator
 import app.yomu.ui.Screen
 import app.yomu.ui.WebViewActivity
@@ -110,6 +116,10 @@ class MangaScreen(private val sourceId: Long, initial: SManga, resume: Boolean =
         loading = true
         error = null
         scope.launch {
+            // The last known chapter list shows at once (and offline) while the fresh one loads.
+            if (chapters.isEmpty()) {
+                withContext(Dispatchers.IO) { ChapterCache.read(sourceId, manga.url) }?.let { chapters = it }
+            }
             try {
                 val update = withContext(Dispatchers.IO) {
                     src.getMangaUpdate(manga, emptyList(), fetchDetails = true, fetchChapters = true)
@@ -122,12 +132,14 @@ class MangaScreen(private val sourceId: Long, initial: SManga, resume: Boolean =
                 manga = details
                 chapters = update.chapters
                 detailsLoaded = true
+                val url = details.url
+                withContext(Dispatchers.IO) { ChapterCache.store(sourceId, url, update.chapters) }
                 if (Yomu.library.isFavorite(sourceId, manga.url)) {
                     Yomu.library.updateFavorite(saved())
                 }
             } catch (e: Throwable) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                error = e.message ?: e.javaClass.simpleName
+                error = Errors.friendly(e)
             } finally {
                 loading = false
             }
@@ -169,6 +181,9 @@ class MangaScreen(private val sourceId: Long, initial: SManga, resume: Boolean =
         val progress = progressMap[Yomu.library.key(sourceId, manga.url)]
         val readSet = progress?.read.orEmpty()
         val allTags by Yomu.library.tags.collectAsState()
+        val downloaded by Downloads.done.collectAsState()
+        val queue by Downloads.queue.collectAsState()
+        val dlProgress by Downloads.progress.collectAsState()
         val ownTags = allTags[Yomu.library.key(sourceId, manga.url)].orEmpty()
 
         if (tagDialog) {
@@ -325,11 +340,31 @@ class MangaScreen(private val sourceId: Long, initial: SManga, resume: Boolean =
                     }
                 }
                 item {
-                    Text(
-                        if (loading) "Kapitel werden geladen …" else "${chapters.size} Kapitel",
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 4.dp),
-                    )
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                if (loading && chapters.isEmpty()) "Kapitel werden geladen …" else "${chapters.size} Kapitel",
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            if (error != null && chapters.isNotEmpty()) {
+                                Text(
+                                    "Offline – gespeicherte Liste. $error",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            } else if (loading && chapters.isNotEmpty()) {
+                                Text(
+                                    "Wird aktualisiert …",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        (source as? HttpSource)?.takeIf { chapters.isNotEmpty() }?.let { http -> DownloadMenu(http, readSet) }
+                    }
                     HorizontalDivider()
                 }
                 when {
@@ -366,14 +401,19 @@ class MangaScreen(private val sourceId: Long, initial: SManga, resume: Boolean =
                                 if (parts.isNotEmpty()) Text(parts.joinToString(" · "), maxLines = 1)
                             },
                             trailingContent = {
-                                IconButton(onClick = {
-                                    Yomu.library.setRead(sourceId, manga.url, listOf(chapter.url), !read)
-                                }) {
-                                    Icon(
-                                        Icons.Filled.Check,
-                                        if (read) "Als ungelesen markieren" else "Als gelesen markieren",
-                                        tint = if (read) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                                    )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    (source as? HttpSource)?.let { http ->
+                                        DownloadButton(http, chapter, downloaded, queue, dlProgress)
+                                    }
+                                    IconButton(onClick = {
+                                        Yomu.library.setRead(sourceId, manga.url, listOf(chapter.url), !read)
+                                    }) {
+                                        Icon(
+                                            Icons.Filled.Check,
+                                            if (read) "Als ungelesen markieren" else "Als gelesen markieren",
+                                            tint = if (read) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                        )
+                                    }
                                 }
                             },
                             colors = ListItemDefaults.colors(),
@@ -383,6 +423,79 @@ class MangaScreen(private val sourceId: Long, initial: SManga, resume: Boolean =
                         )
                     }
                 }
+            }
+        }
+    }
+
+    /** Download / delete one chapter; shows progress while it is in the queue. */
+    @Composable
+    private fun DownloadButton(
+        http: HttpSource,
+        chapter: SChapter,
+        downloaded: Set<String>,
+        queue: List<Downloads.Task>,
+        progress: Map<String, Float>,
+    ) {
+        val id = "$sourceId|${chapter.url}"
+        val task = queue.firstOrNull { it.id == id }
+        when {
+            id in downloaded -> IconButton(onClick = { Downloads.delete(sourceId, manga.url, listOf(chapter.url)) }) {
+                Icon(Icons.Filled.CheckCircle, "Download löschen", tint = MaterialTheme.colorScheme.primary)
+            }
+            task != null -> IconButton(onClick = { Downloads.cancel(task) }) {
+                val p = progress[id]
+                if (p == null) {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                } else {
+                    CircularProgressIndicator(progress = { p }, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                }
+            }
+            else -> IconButton(onClick = {
+                Downloads.enqueue(http, manga.url, manga.title, manga.thumbnail_url, listOf(chapter))
+            }) {
+                Text("⬇", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.outline)
+            }
+        }
+    }
+
+    @Composable
+    private fun DownloadMenu(http: HttpSource, readSet: Set<String>) {
+        var open by remember { mutableStateOf(false) }
+        Box {
+            TextButton(onClick = { open = true }) { Text("⬇ Download") }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                DropdownMenuItem(
+                    text = { Text("Ungelesene herunterladen") },
+                    onClick = {
+                        // Oldest first, so you can start reading while the rest loads.
+                        Downloads.enqueue(http, manga.url, manga.title, manga.thumbnail_url, chapters.filter { it.url !in readSet }.reversed())
+                        open = false
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("Nächste 5 herunterladen") },
+                    onClick = {
+                        val ordered = chapters.reversed()
+                        val last = Yomu.library.progressOf(sourceId, manga.url).lastChapterUrl
+                        val from = (ordered.indexOfFirst { it.url == last }).coerceAtLeast(0)
+                        Downloads.enqueue(http, manga.url, manga.title, manga.thumbnail_url, ordered.drop(from).take(5))
+                        open = false
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("Alle herunterladen") },
+                    onClick = {
+                        Downloads.enqueue(http, manga.url, manga.title, manga.thumbnail_url, chapters.reversed())
+                        open = false
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("Downloads dieses Comics löschen") },
+                    onClick = {
+                        Downloads.deleteComic(sourceId, manga.url)
+                        open = false
+                    },
+                )
             }
         }
     }
