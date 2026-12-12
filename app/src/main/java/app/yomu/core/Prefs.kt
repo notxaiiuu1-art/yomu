@@ -116,6 +116,8 @@ class Prefs(context: Context) {
     // Browse
     val languages = strings("languages", setOf("de", "en", "all"))
     val nsfwFilter = enum("nsfw_filter", NsfwFilter.HIDE)
+    /** Author page: only show uncensored versions. */
+    val uncensoredOnly = bool("uncensored_only", false)
     val pinnedSources = strings("pinned_sources", emptySet())
     val lastUsedSource = Pref(sp, "last_source", 0L, { k, d -> getLong(k, d) }, { k, v -> putLong(k, v) })
     val repos = strings("repos", setOf(KEIYOUSHI_INDEX))
