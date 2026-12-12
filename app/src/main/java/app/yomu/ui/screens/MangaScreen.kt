@@ -224,9 +224,23 @@ class MangaScreen(private val sourceId: Long, initial: SManga, resume: Boolean =
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(manga.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                            listOfNotNull(manga.author, manga.artist).distinct().filter { it.isNotBlank() }
-                                .takeIf { it.isNotEmpty() }
-                                ?.let { Text(it.joinToString(" · "), style = MaterialTheme.typography.bodyMedium) }
+                            // Each name is a link to all of that author's works on every source.
+                            val people = listOfNotNull(manga.author, manga.artist)
+                                .flatMap { app.yomu.core.AuthorSearch.splitNames(it) }
+                                .distinctBy { app.yomu.core.LibrarySearch.fold(it) }
+                            if (people.isNotEmpty()) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    people.forEachIndexed { i, name ->
+                                        Text(
+                                            name + if (i < people.lastIndex) " ·" else "",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.clickable { nav.push(AuthorScreen(name)) },
+                                        )
+                                    }
+                                }
+                            }
                             Text(
                                 "${source?.name ?: "?"} · ${statusLabel(manga.status)}",
                                 style = MaterialTheme.typography.bodySmall,
