@@ -164,7 +164,7 @@ class ReaderScreen(
     }
 
     /** Downloaded chapters are read from the phone; everything else from the site. */
-    private fun pageList(ch: SChapter): List<Page> =
+    private suspend fun pageList(ch: SChapter): List<Page> =
         Downloads.localPages(source.id, manga.url, ch.url) ?: source.getPageList(ch)
 
     /** After leaving a chapter: optionally delete its download if it was read. */
