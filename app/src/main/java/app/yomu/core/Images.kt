@@ -73,8 +73,13 @@ object Images {
 
     /** Makes sure the image for [page] is on disk and returns the file. */
     suspend fun pageFile(source: HttpSource, chapterUrl: String, page: Page): File = withContext(Dispatchers.IO) {
+        // Downloaded chapters are read straight from their folder.
+        if (page.url.startsWith(Downloads.LOCAL_PREFIX)) return@withContext File(page.url.removePrefix(Downloads.LOCAL_PREFIX))
         val file = File(pageDir, pageKey(source, chapterUrl, page))
-        if (file.exists() && file.length() > 0) return@withContext file
+        if (file.exists() && file.length() > 0) {
+            file.setLastModified(System.currentTimeMillis()) // recently used = kept longest
+            return@withContext file
+        }
         pageLimit.withPermit {
             if (file.exists() && file.length() > 0) return@withPermit
             if (page.imageUrl.isNullOrEmpty()) page.imageUrl = source.getImageUrl(page)
@@ -137,5 +142,26 @@ object Images {
 
     fun clearPageCache() {
         pageDir.listFiles()?.forEach { it.delete() }
+    }
+
+    fun pageCacheBytes(): Long = pageDir.listFiles()?.sumOf { it.length() } ?: 0L
+
+    /**
+     * Keeps the caches under their limits by deleting the least recently used files.
+     * Page cache: the limit from the settings; covers: 150 MB.
+     */
+    fun trimCaches() {
+        trim(pageDir, Yomu.prefs.pageCacheMb.get().toLong() * 1024 * 1024)
+        trim(coverDir, 150L * 1024 * 1024)
+    }
+
+    private fun trim(dir: File, maxBytes: Long) {
+        val files = dir.listFiles()?.filter { it.isFile }?.sortedBy { it.lastModified() } ?: return
+        var total = files.sumOf { it.length() }
+        for (f in files) {
+            if (total <= maxBytes) break
+            total -= f.length()
+            f.delete()
+        }
     }
 }

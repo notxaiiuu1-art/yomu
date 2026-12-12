@@ -72,6 +72,15 @@ class Prefs(context: Context) {
     private fun string(key: String, default: String) =
         Pref(sp, key, default, { k, d -> getString(k, d) ?: d }, { k, v -> putString(k, v) })
 
+    /** A string stored encrypted (API keys). Old plain values are encrypted on start. */
+    private fun secret(key: String): Pref<String> {
+        val stored = sp.getString(key, null)
+        if (stored != null && stored.isNotEmpty() && !Secrets.isEncrypted(stored)) {
+            sp.edit { putString(key, Secrets.encrypt(stored)) }
+        }
+        return Pref(sp, key, "", { k, d -> getString(k, null)?.let { Secrets.decrypt(it) } ?: d }, { k, v -> putString(k, Secrets.encrypt(v)) })
+    }
+
     private fun strings(key: String, default: Set<String>) =
         Pref(sp, key, default, { k, d -> getStringSet(k, d)?.toSet() ?: d }, { k, v -> putStringSet(k, v) })
 
@@ -126,7 +135,7 @@ class Prefs(context: Context) {
     val domainOverrides = strings("domain_overrides", emptySet())
 
     // AI read-aloud (Gemini reads the page, the phone's voices speak it)
-    val geminiKey = string("gemini_key", "")
+    val geminiKey = secret("gemini_key")
     val geminiModel = string("gemini_model", "gemini-3.8-flash")
     val aiTranslateGerman = bool("ai_translate_de", true)
     val ttsRate = float("tts_rate", 1.0f)
@@ -137,7 +146,7 @@ class Prefs(context: Context) {
 
     // Fish Audio: realistic cloud voices, one per speaker type
     val useFishAudio = bool("use_fish_audio", false)
-    val fishKey = string("fish_key", "")
+    val fishKey = secret("fish_key")
     val fishModel = string("fish_model", "s2.1-pro")
     val fishYoungWoman = string("fish_young_woman", YOUNG_WOMAN_VOICE)
     val fishWoman = string("fish_woman", "5233336f5f44460ea0902b0802375451")
@@ -149,6 +158,29 @@ class Prefs(context: Context) {
     // Downloads
     val downloadOnlyWifi = bool("download_only_wifi", false)
     val deleteAfterRead = bool("delete_after_read", false)
+    /** Size limit of the page cache (not downloads), in MB. */
+    val pageCacheMb = int("page_cache_mb", 500)
+
+    // Library view
+    val libraryUnreadOnly = bool("library_unread_only", false)
+    val libraryDownloadedOnly = bool("library_downloaded_only", false)
+    val librarySortAscending = bool("library_sort_asc", false)
+
+    // Look & feel
+    val pageTurnAnimation = bool("page_turn_animation", true)
+    val introAnimation = bool("intro_animation", true)
+    val coverColors = bool("cover_colors", true)
+
+    // Author search
+    val uncensoredOnly = bool("uncensored_only", false)
+
+    // AniList
+    val anilistClientId = string("anilist_client_id", "")
+    val anilistToken = secret("anilist_token")
+    val anilistSync = bool("anilist_sync", true)
+
+    /** "de" or "en". */
+    val appLanguage = string("app_language", "de")
 
     init {
         // One-time switch to the young adult voices; the previous young-woman voice stays

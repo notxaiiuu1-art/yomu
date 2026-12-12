@@ -64,9 +64,16 @@ class YomuApp : Application() {
         Injekt.addSingletonFactory(fullType<ProtoBuf>()) { ProtoBuf }
         Injekt.addSingletonFactory(fullType<JavaScriptEngine>()) { JavaScriptEngine(this) }
 
+        app.yomu.core.Notifications.createChannels(this)
+        app.yomu.core.Updates.schedule(this)
+
         Yomu.scope.launch {
             Yomu.extensions.loadInstalled()
             Yomu.extensions.refreshCatalog()
+        }
+        Yomu.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            app.yomu.core.Downloads.scan()
+            app.yomu.core.Images.trimCaches()
         }
     }
 }
