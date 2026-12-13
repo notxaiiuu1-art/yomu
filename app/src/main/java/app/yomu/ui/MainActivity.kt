@@ -108,6 +108,12 @@ class MainActivity : ComponentActivity() {
 
     /** A "new chapters" notification was tapped: open that comic. */
     private fun openFromIntent(intent: android.content.Intent?) {
+        intent?.data?.let { uri ->
+            if (app.yomu.core.AniList.handleRedirect(uri)) {
+                intent.data = null
+                return
+            }
+        }
         val sourceId = intent?.getLongExtra(EXTRA_SOURCE, 0L) ?: return
         val url = intent.getStringExtra(EXTRA_URL) ?: return
         if (sourceId == 0L) return

@@ -54,6 +54,9 @@ android {
         }
     }
 
+    // Unit tests run against the release build, the one that gets published.
+    testBuildType = "release"
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

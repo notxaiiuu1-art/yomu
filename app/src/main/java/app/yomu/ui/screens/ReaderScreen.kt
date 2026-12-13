@@ -129,6 +129,15 @@ class ReaderScreen(
     private var autoScrolling by mutableStateOf(false)
     /** Paged modes: zoom from panel to panel instead of showing whole pages. */
     private var panelMode by mutableStateOf(false)
+    /** Chapters already reported to AniList in this session. */
+    private val synced = HashSet<String>()
+
+    private fun reportFinished(ch: SChapter) {
+        if (!synced.add(ch.url)) return
+        val readCount = Yomu.library.progressOf(source.id, manga.url).read.size
+        app.yomu.core.AniList.chapterRead(source.id, manga.url, manga.title, ch.chapter_number, readCount)
+    }
+
     /** Going back a page in panel mode starts at that page's last panel. */
     private var enterAtEnd = false
     private var current by mutableIntStateOf(0)
@@ -282,6 +291,7 @@ class ReaderScreen(
                     source.id, manga.url, chapter.url, chapter.name, pages.lastIndex, Yomu.prefs.markReadOnFinish.get(),
                     manga.title, manga.thumbnail_url,
                 )
+                if (Yomu.prefs.markReadOnFinish.get()) reportFinished(chapter)
             }
             val left = index
             index = item.chapterIndex
@@ -300,6 +310,7 @@ class ReaderScreen(
         Yomu.library.saveProgress(
             source.id, manga.url, chapter.url, chapter.name, page, finished, manga.title, manga.thumbnail_url,
         )
+        if (finished) reportFinished(chapter)
     }
 
     override fun onDispose() {
