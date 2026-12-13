@@ -31,7 +31,7 @@ jobs:
         id: build
         run: |
           set -o pipefail
-          ./gradlew assembleRelease --stacktrace --no-configuration-cache 2>&1 | tee build.log
+          ./gradlew assembleRelease testReleaseUnitTest --stacktrace --no-configuration-cache 2>&1 | tee build.log
 
       - name: Collect APK
         if: success()

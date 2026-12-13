@@ -287,6 +287,16 @@ fun SettingsTab(scroll: androidx.compose.foundation.ScrollState = rememberScroll
                 modifier = Modifier.clickable { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
             )
 
+            Header("App")
+            val updateState by app.yomu.core.AppUpdate.state.collectAsState()
+            ListItem(
+                headlineContent = { Text("Nach Update suchen") },
+                supportingContent = {
+                    Text(if (updateState is app.yomu.core.AppUpdate.State.Checking) "Suche …" else "Neue Versionen direkt in der App installieren")
+                },
+                modifier = Modifier.clickable { scope.launch { app.yomu.core.AppUpdate.check() } },
+            )
+            Toggle("Beim Start nach Updates schauen", prefs.autoUpdateCheck)
             ListItem(
                 headlineContent = { Text("Yomu ${BuildConfig.VERSION_NAME}") },
                 supportingContent = { Text("Erweiterungen von Keiyoushi · für Pixel 8a optimiert") },

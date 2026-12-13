@@ -2,6 +2,7 @@
 # together and the runtime libraries extensions call into (OkHttp, kotlinx.serialization,
 # Jsoup, Injekt, RxJava, QuickJS) are the versions the extensions were built against.
 [versions]
+junit = "4.13.2"
 agp = "9.4.1"
 kotlin = "2.4.21"
 compose-bom = "2026.10.00"
@@ -26,6 +27,7 @@ quickjs = "547f5b1597"
 desugar = "2.1.5"
 
 [libraries]
+junit = { module = "junit:junit", version.ref = "junit" }
 compose-bom = { module = "androidx.compose:compose-bom-beta", version.ref = "compose-bom" }
 compose-ui = { module = "androidx.compose.ui:ui" }
 compose-ui-graphics = { module = "androidx.compose.ui:ui-graphics" }

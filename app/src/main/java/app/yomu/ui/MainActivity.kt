@@ -49,6 +49,12 @@ class MainActivity : ComponentActivity() {
         askForNotifications()
         openFromIntent(intent)
         showIntro = savedInstanceState == null && Yomu.prefs.introAnimation.get()
+        // Look for a new Yomu version at most twice a day.
+        if (savedInstanceState == null && Yomu.prefs.autoUpdateCheck.get() &&
+            System.currentTimeMillis() - Yomu.prefs.lastUpdateCheck.get() > 12 * 60 * 60 * 1000L
+        ) {
+            lifecycleScope.launch { app.yomu.core.AppUpdate.check(quiet = true) }
+        }
 
         setContent {
             YomuTheme {
@@ -80,6 +86,7 @@ class MainActivity : ComponentActivity() {
                         }
                         }
                         if (showIntro) Intro { showIntro = false }
+                        UpdateDialog()
                         CrashReport()
                     }
                 }

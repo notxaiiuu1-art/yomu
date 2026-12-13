@@ -118,6 +118,8 @@ dependencies {
     implementation(libs.androidx.core)
     implementation(libs.androidx.work)
 
+    testImplementation(libs.junit)
+
     implementation(libs.coroutines.core)
     implementation(libs.coroutines.android)
 
