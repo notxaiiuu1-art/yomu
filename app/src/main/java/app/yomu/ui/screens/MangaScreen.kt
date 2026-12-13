@@ -206,6 +206,7 @@ class MangaScreen(private val sourceId: Long, initial: SManga, resume: Boolean =
                     },
                     actions = {
                         IconButton(onClick = ::refresh) { Icon(Icons.Filled.Refresh, "Aktualisieren") }
+                        TextButton(onClick = { nav.push(MigrateScreen(sourceId, manga)) }) { Text("Umziehen") }
                         (source as? HttpSource)?.let { http ->
                             TextButton(onClick = {
                                 val url = app.yomu.core.Domains.rewrite(

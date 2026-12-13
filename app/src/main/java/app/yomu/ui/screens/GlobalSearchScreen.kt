@@ -24,6 +24,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -42,7 +46,7 @@ import kotlinx.coroutines.withContext
 
 private sealed interface SearchResult {
     data object Loading : SearchResult
-    data class Done(val mangas: List<SManga>) : SearchResult
+    data class Done(val mangas: List<SManga>, val page: Int = 1, val hasNext: Boolean = false) : SearchResult
     data class Failed(val message: String) : SearchResult
 }
 
@@ -56,6 +60,34 @@ class GlobalSearchScreen(private val query: String, sourceIds: List<Long>) : Scr
     // Scroll positions live with the screen, so coming back from a comic keeps them.
     private val listState = LazyListState()
     private val rowStates = HashMap<Long, LazyListState>()
+    /** Each source's search (hashtags already turned into its filters), reused for further pages. */
+    private val prepared = HashMap<Long, SourceHashtags.Prepared>()
+    private val loadingMore = mutableStateMapOf<Long, Boolean>()
+
+    /** Next page of one source's results, when its row is scrolled to the end. */
+    private fun loadMore(sourceId: Long) {
+        val source = sources.firstOrNull { it.id == sourceId } ?: return
+        val done = results[sourceId] as? SearchResult.Done ?: return
+        val search = prepared[sourceId] ?: return
+        if (!done.hasNext || loadingMore[sourceId] == true) return
+        loadingMore[sourceId] = true
+        scope.launch {
+            try {
+                val next = withContext(Dispatchers.IO) { source.getSearchManga(done.page + 1, search.text, search.filters) }
+                val known = done.mangas.map { it.url }.toHashSet()
+                results[sourceId] = SearchResult.Done(
+                    done.mangas + next.mangas.filter { known.add(it.url) },
+                    done.page + 1,
+                    next.hasNextPage && next.mangas.isNotEmpty(),
+                )
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                results[sourceId] = done.copy(hasNext = false)
+            } finally {
+                loadingMore[sourceId] = false
+            }
+        }
+    }
 
     init {
         val limit = Semaphore(6)
@@ -67,12 +99,14 @@ class GlobalSearchScreen(private val query: String, sourceIds: List<Long>) : Scr
                         withContext(Dispatchers.IO) {
                             val prepared = SourceHashtags.prepare(query, source.getFilterList())
                             prepared.note()?.let { notes[source.id] = it }
-                            SearchResult.Done(source.getSearchManga(1, prepared.text, prepared.filters).mangas)
+                            this@GlobalSearchScreen.prepared[source.id] = prepared
+                            val first = source.getSearchManga(1, prepared.text, prepared.filters)
+                            SearchResult.Done(first.mangas.distinctBy { it.url }, 1, first.hasNextPage && first.mangas.isNotEmpty())
                         }
                     }
                 } catch (e: Throwable) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
-                    SearchResult.Failed(e.message ?: e.javaClass.simpleName)
+                    SearchResult.Failed(app.yomu.core.Errors.friendly(e))
                 }
                 results[source.id] = result
             }
@@ -140,15 +174,30 @@ class GlobalSearchScreen(private val query: String, sourceIds: List<Long>) : Scr
                                     modifier = Modifier.padding(horizontal = 16.dp),
                                 )
                             } else {
+                                val rowState = rowStates.getOrPut(source.id) { LazyListState() }
+                                // Scrolled to the end of the row: fetch the next page of this source.
+                                LaunchedEffect(rowState, result.mangas.size) {
+                                    snapshotFlow {
+                                        val last = rowState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                                        last >= rowState.layoutInfo.totalItemsCount - 3
+                                    }.collect { if (it) loadMore(source.id) }
+                                }
                                 LazyRow(
-                                    state = rowStates.getOrPut(source.id) { LazyListState() },
+                                    state = rowState,
                                     contentPadding = PaddingValues(horizontal = 16.dp),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    items(result.mangas) { manga ->
+                                    items(result.mangas, key = { it.url }) { manga ->
                                         Column(Modifier.width(120.dp)) {
                                             MangaCard(manga.title, manga.thumbnail_url, source) {
                                                 nav.push(MangaScreen(source.id, manga))
+                                            }
+                                        }
+                                    }
+                                    if (result.hasNext || loadingMore[source.id] == true) {
+                                        item(key = "more") {
+                                            Box(Modifier.width(60.dp).height(180.dp), contentAlignment = Alignment.Center) {
+                                                CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
                                             }
                                         }
                                     }
