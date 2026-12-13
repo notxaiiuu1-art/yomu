@@ -96,6 +96,7 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         // Progress is written in batches; make sure nothing is lost when the app goes away.
         Yomu.library.flush()
+        ContinueWidget.update(this)
     }
 
     /** A "new chapters" notification was tapped: open that comic. */
@@ -108,11 +109,12 @@ class MainActivity : ComponentActivity() {
             title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
             thumbnail_url = Yomu.library.favorite(sourceId, url)?.thumbnail
         }
+        val resume = intent.getBooleanExtra(EXTRA_RESUME, false)
         intent.removeExtra(EXTRA_SOURCE)
         // On a cold start the extensions may not be loaded yet.
         lifecycleScope.launch {
             if (Yomu.extensions.installed.value.isEmpty()) Yomu.extensions.loadInstalled()
-            navigator.push(app.yomu.ui.screens.MangaScreen(sourceId, manga))
+            navigator.push(app.yomu.ui.screens.MangaScreen(sourceId, manga, resume = resume))
         }
     }
 
@@ -213,6 +215,7 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_SOURCE = "yomu.source"
         const val EXTRA_URL = "yomu.url"
         const val EXTRA_TITLE = "yomu.title"
+        const val EXTRA_RESUME = "yomu.resume"
 
         private val volumeEvents = MutableSharedFlow<Int>(extraBufferCapacity = 4)
 

@@ -29,6 +29,18 @@
             </intent-filter>
         </activity>
 
+        <receiver
+            android:name=".ui.ContinueWidget"
+            android:exported="false"
+            android:label="Weiterlesen">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_continue_info" />
+        </receiver>
+
         <activity
             android:name=".ui.WebViewActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
