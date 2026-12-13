@@ -134,6 +134,11 @@ fun SettingsTab(scroll: androidx.compose.foundation.ScrollState = rememberScroll
                 },
             )
             ListItem(
+                headlineContent = { Text("Statistik") },
+                supportingContent = { Text("Kapitel pro Tag, Serie, Lieblings-Comics") },
+                modifier = Modifier.clickable { nav.push(StatsScreen()) },
+            )
+            ListItem(
                 headlineContent = { Text("Verlauf") },
                 supportingContent = { Text("Alles, was du gelesen hast") },
                 modifier = Modifier.clickable { nav.push(HistoryScreen()) },
@@ -165,6 +170,8 @@ fun SettingsTab(scroll: androidx.compose.foundation.ScrollState = rememberScroll
             Toggle("Echtes Schwarz (OLED)", prefs.amoledBlack)
             Toggle("Farben vom Hintergrundbild (Material You)", prefs.dynamicColor)
             Toggle("Immer 120 Hz (flüssiger, minimal mehr Akku)", prefs.force120Hz)
+            Toggle("Farben vom Cover auf der Comic-Seite", prefs.coverColors)
+            Toggle("Y-Animation beim Start", prefs.introAnimation)
             IntSlider("Spalten in der Bibliothek", prefs.gridColumns, 2..5)
 
             // ---------------------------------------------------------------- sources

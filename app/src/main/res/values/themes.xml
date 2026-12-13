@@ -5,5 +5,7 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLayoutInDisplayCutoutMode">always</item>
+        <!-- The system splash flows straight into the animated intro. -->
+        <item name="android:windowSplashScreenBackground">@color/icon_bg</item>
     </style>
 </resources>

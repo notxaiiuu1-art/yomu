@@ -41,7 +41,7 @@ fun FilterSheet(filters: FilterList, onApply: () -> Unit, onReset: () -> Unit, o
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     // Filter objects aren't observable; bumping this redraws after each change.
     var version by remember { mutableIntStateOf(0) }
-    val changed = { version++ }
+    val changed: () -> Unit = { version++ }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

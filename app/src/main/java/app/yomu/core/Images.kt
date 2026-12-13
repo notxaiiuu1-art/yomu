@@ -140,6 +140,38 @@ object Images {
         return scaled
     }
 
+    /**
+     * The cover's most striking colour (saturated, not too dark or light), or null for grey
+     * covers. Toned so white or black text stays readable on it.
+     */
+    fun accentColor(bitmap: Bitmap): Int? {
+        val small = Bitmap.createScaledBitmap(bitmap, 24, 36, true)
+        val hsv = FloatArray(3)
+        var weight = 0.0
+        var sx = 0.0
+        var sy = 0.0
+        var sat = 0.0
+        var value = 0.0
+        for (y in 0 until small.height) for (x in 0 until small.width) {
+            android.graphics.Color.colorToHSV(small.getPixel(x, y), hsv)
+            if (hsv[2] < 0.2f || hsv[1] < 0.25f) continue
+            val w = (hsv[1] * hsv[2]).toDouble().let { it * it }
+            // Hue is an angle: average it as a direction.
+            val rad = Math.toRadians(hsv[0].toDouble())
+            sx += kotlin.math.cos(rad) * w
+            sy += kotlin.math.sin(rad) * w
+            sat += hsv[1] * w
+            value += hsv[2] * w
+            weight += w
+        }
+        if (small !== bitmap) small.recycle()
+        if (weight < 1.0) return null
+        val hue = ((Math.toDegrees(kotlin.math.atan2(sy, sx)) + 360) % 360).toFloat()
+        val s = (sat / weight).toFloat().coerceIn(0.45f, 0.85f)
+        val v = (value / weight).toFloat().coerceIn(0.45f, 0.8f)
+        return android.graphics.Color.HSVToColor(floatArrayOf(hue, s, v))
+    }
+
     fun clearPageCache() {
         pageDir.listFiles()?.forEach { it.delete() }
     }

@@ -30,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import app.yomu.ui.screens.HomeScreen
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -38,6 +39,8 @@ import kotlinx.coroutines.flow.SharedFlow
 class MainActivity : ComponentActivity() {
 
     private val navigator = Navigator(HomeScreen())
+    /** The animated Y on a cold start (setting "Intro-Animation"). */
+    private var showIntro by androidx.compose.runtime.mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -45,6 +48,7 @@ class MainActivity : ComponentActivity() {
         applyHighRefreshRate()
         askForNotifications()
         openFromIntent(intent)
+        showIntro = savedInstanceState == null && Yomu.prefs.introAnimation.get()
 
         setContent {
             YomuTheme {
@@ -56,6 +60,8 @@ class MainActivity : ComponentActivity() {
 
                     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                         val depth = remember { IntArray(1) }
+                        SharedTransitionLayout {
+                        CompositionLocalProvider(LocalSharedScope provides this) {
                         AnimatedContent(
                             targetState = current,
                             transitionSpec = {
@@ -69,8 +75,11 @@ class MainActivity : ComponentActivity() {
                             },
                             label = "nav",
                         ) { screen ->
-                            screen.Content()
+                            CompositionLocalProvider(LocalNavAnimScope provides this) { screen.Content() }
                         }
+                        }
+                        }
+                        if (showIntro) Intro { showIntro = false }
                         CrashReport()
                     }
                 }

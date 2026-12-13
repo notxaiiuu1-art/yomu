@@ -93,6 +93,7 @@ kotlin {
         jvmTarget.set(JvmTarget.JVM_17)
         optIn.addAll(
             "androidx.compose.material3.ExperimentalMaterial3Api",
+            "androidx.compose.animation.ExperimentalSharedTransitionApi",
             "androidx.compose.foundation.ExperimentalFoundationApi",
             "androidx.compose.foundation.layout.ExperimentalLayoutApi",
             "kotlinx.serialization.ExperimentalSerializationApi",
