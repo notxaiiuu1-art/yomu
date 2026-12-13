@@ -40,7 +40,59 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.yomu.core.Images
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import eu.kanade.tachiyomi.source.Source
+
+/** A soft light band sweeping across, while something is loading. */
+@Composable
+fun Shimmer(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "shimmer")
+    val x by transition.animateFloat(
+        initialValue = -1f,
+        targetValue = 2f,
+        animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing)),
+        label = "shimmer-x",
+    )
+    val base = MaterialTheme.colorScheme.surfaceVariant
+    val light = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
+    Box(
+        modifier.drawBehind {
+            val w = size.width
+            drawRect(
+                Brush.linearGradient(
+                    colors = listOf(base, light, base),
+                    start = Offset(w * x - w * 0.6f, 0f),
+                    end = Offset(w * x, size.height),
+                ),
+            )
+        },
+    )
+}
+
+/** Shared-element scopes from [MainActivity]: covers fly from a list into the comic page. */
+val LocalSharedScope = staticCompositionLocalOf<SharedTransitionScope?> { null }
+val LocalNavAnimScope = compositionLocalOf<AnimatedVisibilityScope?> { null }
+
+/** Marks a cover as the same picture on two screens (key = its image address). */
+@Composable
+fun Modifier.coverTransition(key: String?): Modifier {
+    val shared = LocalSharedScope.current
+    val anim = LocalNavAnimScope.current
+    if (key.isNullOrBlank() || shared == null || anim == null) return this
+    return with(shared) {
+        this@coverTransition.sharedElement(rememberSharedContentState("cover-$key"), anim)
+    }
+}
 
 @Composable
 fun CoverImage(url: String?, source: Source?, modifier: Modifier = Modifier) {
@@ -49,13 +101,16 @@ fun CoverImage(url: String?, source: Source?, modifier: Modifier = Modifier) {
         if (!url.isNullOrBlank()) bitmap = runCatching { Images.cover(url, source, 360) }.getOrNull()
     }
     Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant)) {
-        bitmap?.let {
+        val bmp = bitmap
+        if (bmp != null) {
             Image(
-                bitmap = it.asImageBitmap(),
+                bitmap = bmp.asImageBitmap(),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
+        } else if (!url.isNullOrBlank()) {
+            Shimmer(Modifier.fillMaxSize())
         }
     }
 }
@@ -67,6 +122,8 @@ fun MangaCard(
     source: Source?,
     badge: String? = null,
     onLongClick: (() -> Unit)? = null,
+    /** False where the same cover is shown twice on one screen. */
+    shared: Boolean = true,
     onClick: () -> Unit,
 ) {
     Box(
@@ -76,7 +133,7 @@ fun MangaCard(
             .clip(RoundedCornerShape(12.dp))
             .combinedClickable(onLongClick = onLongClick, onClick = onClick),
     ) {
-        CoverImage(cover, source, Modifier.fillMaxSize())
+        CoverImage(cover, source, Modifier.fillMaxSize().let { if (shared) it.coverTransition(cover) else it })
         Box(
             Modifier
                 .fillMaxSize()

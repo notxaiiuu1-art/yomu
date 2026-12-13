@@ -59,6 +59,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -274,7 +275,7 @@ private fun LibraryTab(onBrowse: () -> Unit, gridState: LazyGridState) {
                             items(recent.drop(1), key = { "${it.sourceId}|${it.url}" }) { r ->
                                 Column(Modifier.width(112.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     // Tapping continues reading right where you stopped.
-                                    MangaCard(title = r.title, cover = r.thumbnail, source = sourceOf(r.sourceId), badge = "▶") {
+                                    MangaCard(title = r.title, cover = r.thumbnail, source = sourceOf(r.sourceId), badge = "▶", shared = false) {
                                         openComic(r.sourceId, r.url, r.title, r.thumbnail, resume = true)
                                     }
                                     Text(
@@ -384,6 +385,21 @@ private fun ContinueCard(r: RecentRead, source: eu.kanade.tachiyomi.source.Sourc
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                // How far through the whole comic (only known for saved comics).
+                val saved = Yomu.library.favorite(r.sourceId, r.url)
+                val total = saved?.totalChapters ?: 0
+                if (total > 0) {
+                    val read = (total - Yomu.library.unreadCount(saved!!)).coerceIn(0, total)
+                    LinearProgressIndicator(
+                        progress = { read.toFloat() / total },
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    )
+                    Text(
+                        "$read / $total Kapitel",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             Icon(Icons.Filled.PlayArrow, "Weiterlesen", tint = MaterialTheme.colorScheme.primary)
         }

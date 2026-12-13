@@ -179,6 +179,8 @@ class Prefs(context: Context) {
     val anilistSync = bool("anilist_sync", true)
 
     val askedNotifications = bool("asked_notifications", false)
+    val lastUpdateCheck = Pref(sp, "last_update_check", 0L, { k, d -> getLong(k, d) }, { k, v -> putLong(k, v) })
+    val autoUpdateCheck = bool("auto_update_check", true)
 
     /** "de" or "en". */
     val appLanguage = string("app_language", "de")

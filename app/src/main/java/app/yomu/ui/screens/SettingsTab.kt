@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -134,6 +135,11 @@ fun SettingsTab(scroll: androidx.compose.foundation.ScrollState = rememberScroll
                 },
             )
             ListItem(
+                headlineContent = { Text("Statistik") },
+                supportingContent = { Text("Kapitel pro Tag, Serie, Lieblings-Comics") },
+                modifier = Modifier.clickable { nav.push(StatsScreen()) },
+            )
+            ListItem(
                 headlineContent = { Text("Verlauf") },
                 supportingContent = { Text("Alles, was du gelesen hast") },
                 modifier = Modifier.clickable { nav.push(HistoryScreen()) },
@@ -154,6 +160,10 @@ fun SettingsTab(scroll: androidx.compose.foundation.ScrollState = rememberScroll
             Header("KI-Vorlesen (Gemini)")
             AiSettingsSection()
 
+            // ---------------------------------------------------------------- AniList
+            Header("AniList")
+            AniListSection()
+
             // ---------------------------------------------------------------- look
             Header("Aussehen")
             val theme by prefs.themeMode.flow.collectAsState()
@@ -165,6 +175,8 @@ fun SettingsTab(scroll: androidx.compose.foundation.ScrollState = rememberScroll
             Toggle("Echtes Schwarz (OLED)", prefs.amoledBlack)
             Toggle("Farben vom Hintergrundbild (Material You)", prefs.dynamicColor)
             Toggle("Immer 120 Hz (flüssiger, minimal mehr Akku)", prefs.force120Hz)
+            Toggle("Farben vom Cover auf der Comic-Seite", prefs.coverColors)
+            Toggle("Y-Animation beim Start", prefs.introAnimation)
             IntSlider("Spalten in der Bibliothek", prefs.gridColumns, 2..5)
 
             // ---------------------------------------------------------------- sources
@@ -280,6 +292,16 @@ fun SettingsTab(scroll: androidx.compose.foundation.ScrollState = rememberScroll
                 modifier = Modifier.clickable { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
             )
 
+            Header("App")
+            val updateState by app.yomu.core.AppUpdate.state.collectAsState()
+            ListItem(
+                headlineContent = { Text("Nach Update suchen") },
+                supportingContent = {
+                    Text(if (updateState is app.yomu.core.AppUpdate.State.Checking) "Suche …" else "Neue Versionen direkt in der App installieren")
+                },
+                modifier = Modifier.clickable { scope.launch { app.yomu.core.AppUpdate.check() } },
+            )
+            Toggle("Beim Start nach Updates schauen", prefs.autoUpdateCheck)
             ListItem(
                 headlineContent = { Text("Yomu ${BuildConfig.VERSION_NAME}") },
                 supportingContent = { Text("Erweiterungen von Keiyoushi · für Pixel 8a optimiert") },
@@ -329,4 +351,47 @@ private fun IntSlider(title: String, pref: Pref<Int>, range: IntRange, unit: Str
             steps = (range.last - range.first - 1).coerceAtLeast(0),
         )
     }
+}
+
+@Composable
+private fun AniListSection() {
+    val prefs = Yomu.prefs
+    val context = LocalContext.current
+    val clientId by prefs.anilistClientId.flow.collectAsState()
+    val token by prefs.anilistToken.flow.collectAsState()
+    val user by app.yomu.core.AniList.user.collectAsState()
+    val message by app.yomu.core.AniList.message.collectAsState()
+    LaunchedEffect(token) { if (token.isNotBlank() && user == null) app.yomu.core.AniList.refreshUser() }
+    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (token.isBlank()) {
+            Text(
+                "Gelesene Kapitel automatisch auf AniList eintragen. Einmalig: auf anilist.co/settings/developer " +
+                    "einen Client anlegen, als Redirect URL  ${app.yomu.core.AniList.REDIRECT}  eintragen und die ID hier einfügen.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            androidx.compose.material3.OutlinedTextField(
+                value = clientId,
+                onValueChange = { prefs.anilistClientId.set(it.trim()) },
+                label = { Text("Client-ID") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            androidx.compose.material3.Button(
+                onClick = { app.yomu.core.AniList.login(context) },
+                enabled = clientId.isNotBlank(),
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Mit AniList verbinden") }
+        } else {
+            Text("Verbunden${user?.let { " als $it" } ?: ""}", style = MaterialTheme.typography.bodyLarge)
+            androidx.compose.material3.OutlinedButton(
+                onClick = { app.yomu.core.AniList.logout() },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Trennen") }
+        }
+        message?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        }
+    }
+    if (token.isNotBlank()) Toggle("Fortschritt automatisch eintragen", prefs.anilistSync)
 }

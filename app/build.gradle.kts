@@ -54,6 +54,9 @@ android {
         }
     }
 
+    // Unit tests run against the release build, the one that gets published.
+    testBuildType = "release"
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -93,6 +96,7 @@ kotlin {
         jvmTarget.set(JvmTarget.JVM_17)
         optIn.addAll(
             "androidx.compose.material3.ExperimentalMaterial3Api",
+            "androidx.compose.animation.ExperimentalSharedTransitionApi",
             "androidx.compose.foundation.ExperimentalFoundationApi",
             "androidx.compose.foundation.layout.ExperimentalLayoutApi",
             "kotlinx.serialization.ExperimentalSerializationApi",
@@ -116,6 +120,8 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core)
     implementation(libs.androidx.work)
+
+    testImplementation(libs.junit)
 
     implementation(libs.coroutines.core)
     implementation(libs.coroutines.android)

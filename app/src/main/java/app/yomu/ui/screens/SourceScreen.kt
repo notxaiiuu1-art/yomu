@@ -47,6 +47,7 @@ import app.yomu.core.SourceHashtags
 import eu.kanade.tachiyomi.source.model.FilterList
 import app.yomu.core.Domains
 import app.yomu.ui.ErrorBox
+import app.yomu.ui.FilterSheet
 import app.yomu.ui.LocalNavigator
 import app.yomu.ui.MangaCard
 import app.yomu.ui.Screen
@@ -77,6 +78,13 @@ class SourceScreen(private val sourceId: Long) : Screen() {
     private var searchNote by mutableStateOf<String?>(null)
     /** Lives with the screen, so coming back from a comic keeps the scroll position. */
     private var gridState by mutableStateOf(LazyGridState())
+    /** The source's filters as set in the filter sheet; null = untouched. */
+    private var userFilters: FilterList? = null
+    private var filterSheet by mutableStateOf(false)
+    private var filtersActive by mutableStateOf(false)
+
+    private fun filtersForEditing(): FilterList =
+        userFilters ?: runCatching { source?.getFilterList() }.getOrNull()?.also { userFilters = it } ?: FilterList()
 
     init {
         Yomu.prefs.lastUsedSource.set(sourceId)
@@ -88,7 +96,8 @@ class SourceScreen(private val sourceId: Long) : Screen() {
         listing = newListing
         val src = source
         search = if (newListing == Listing.SEARCH && src != null) {
-            SourceHashtags.prepare(query, runCatching { src.getFilterList() }.getOrElse { FilterList() })
+            val base = if (filtersActive) userFilters else null
+            SourceHashtags.prepare(query, base ?: runCatching { src.getFilterList() }.getOrElse { FilterList() })
         } else {
             null
         }
@@ -167,6 +176,23 @@ class SourceScreen(private val sourceId: Long) : Screen() {
                     if (changed) reset(listing)
                 }
             }
+            if (filterSheet) {
+                FilterSheet(
+                    filters = filtersForEditing(),
+                    onApply = {
+                        filterSheet = false
+                        filtersActive = true
+                        reset(Listing.SEARCH)
+                    },
+                    onReset = {
+                        userFilters = runCatching { src.getFilterList() }.getOrNull()
+                        filterSheet = false
+                        filtersActive = false
+                        reset(if (query.isNotBlank()) Listing.SEARCH else Listing.POPULAR)
+                    },
+                    onDismiss = { filterSheet = false },
+                )
+            }
             Column(Modifier.fillMaxSize().padding(padding)) {
                 OutlinedTextField(
                     value = query,
@@ -175,7 +201,12 @@ class SourceScreen(private val sourceId: Long) : Screen() {
                     leadingIcon = { Icon(Icons.Filled.Search, null) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { if (query.isNotBlank()) reset(Listing.SEARCH) }),
+                    keyboardActions = KeyboardActions(onSearch = { if (query.isNotBlank() || filtersActive) reset(Listing.SEARCH) }),
+                    trailingIcon = {
+                        TextButton(onClick = { filterSheet = true }) {
+                            Text(if (filtersActive) "Filter ●" else "Filter")
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                 )
                 if (listing == Listing.SEARCH) {

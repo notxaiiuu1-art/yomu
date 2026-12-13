@@ -30,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import app.yomu.ui.screens.HomeScreen
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -38,6 +39,8 @@ import kotlinx.coroutines.flow.SharedFlow
 class MainActivity : ComponentActivity() {
 
     private val navigator = Navigator(HomeScreen())
+    /** The animated Y on a cold start (setting "Intro-Animation"). */
+    private var showIntro by androidx.compose.runtime.mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -45,6 +48,13 @@ class MainActivity : ComponentActivity() {
         applyHighRefreshRate()
         askForNotifications()
         openFromIntent(intent)
+        showIntro = savedInstanceState == null && Yomu.prefs.introAnimation.get()
+        // Look for a new Yomu version at most twice a day.
+        if (savedInstanceState == null && Yomu.prefs.autoUpdateCheck.get() &&
+            System.currentTimeMillis() - Yomu.prefs.lastUpdateCheck.get() > 12 * 60 * 60 * 1000L
+        ) {
+            lifecycleScope.launch { app.yomu.core.AppUpdate.check(quiet = true) }
+        }
 
         setContent {
             YomuTheme {
@@ -56,6 +66,8 @@ class MainActivity : ComponentActivity() {
 
                     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                         val depth = remember { IntArray(1) }
+                        SharedTransitionLayout {
+                        CompositionLocalProvider(LocalSharedScope provides this) {
                         AnimatedContent(
                             targetState = current,
                             transitionSpec = {
@@ -69,8 +81,12 @@ class MainActivity : ComponentActivity() {
                             },
                             label = "nav",
                         ) { screen ->
-                            screen.Content()
+                            CompositionLocalProvider(LocalNavAnimScope provides this) { screen.Content() }
                         }
+                        }
+                        }
+                        if (showIntro) Intro { showIntro = false }
+                        UpdateDialog()
                         CrashReport()
                     }
                 }
@@ -87,10 +103,17 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         // Progress is written in batches; make sure nothing is lost when the app goes away.
         Yomu.library.flush()
+        ContinueWidget.update(this)
     }
 
     /** A "new chapters" notification was tapped: open that comic. */
     private fun openFromIntent(intent: android.content.Intent?) {
+        intent?.data?.let { uri ->
+            if (app.yomu.core.AniList.handleRedirect(uri)) {
+                intent.data = null
+                return
+            }
+        }
         val sourceId = intent?.getLongExtra(EXTRA_SOURCE, 0L) ?: return
         val url = intent.getStringExtra(EXTRA_URL) ?: return
         if (sourceId == 0L) return
@@ -99,11 +122,12 @@ class MainActivity : ComponentActivity() {
             title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
             thumbnail_url = Yomu.library.favorite(sourceId, url)?.thumbnail
         }
+        val resume = intent.getBooleanExtra(EXTRA_RESUME, false)
         intent.removeExtra(EXTRA_SOURCE)
         // On a cold start the extensions may not be loaded yet.
         lifecycleScope.launch {
             if (Yomu.extensions.installed.value.isEmpty()) Yomu.extensions.loadInstalled()
-            navigator.push(app.yomu.ui.screens.MangaScreen(sourceId, manga))
+            navigator.push(app.yomu.ui.screens.MangaScreen(sourceId, manga, resume = resume))
         }
     }
 
@@ -204,6 +228,7 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_SOURCE = "yomu.source"
         const val EXTRA_URL = "yomu.url"
         const val EXTRA_TITLE = "yomu.title"
+        const val EXTRA_RESUME = "yomu.resume"
 
         private val volumeEvents = MutableSharedFlow<Int>(extraBufferCapacity = 4)
 

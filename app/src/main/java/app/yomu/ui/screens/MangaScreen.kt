@@ -70,6 +70,27 @@ import app.yomu.ui.ErrorBox
 import app.yomu.core.ChapterCache
 import app.yomu.core.Downloads
 import app.yomu.core.Errors
+import app.yomu.core.Images
+import app.yomu.ui.coverTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -182,6 +203,16 @@ class MangaScreen(private val sourceId: Long, initial: SManga, resume: Boolean =
         val readSet = progress?.read.orEmpty()
         val allTags by Yomu.library.tags.collectAsState()
         val downloaded by Downloads.done.collectAsState()
+        val background = MaterialTheme.colorScheme.background
+        val coverColors by Yomu.prefs.coverColors.flow.collectAsState()
+        var coverBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+        LaunchedEffect(manga.thumbnail_url, coverColors) {
+            val url = manga.thumbnail_url
+            coverBitmap = if (coverColors && !url.isNullOrBlank()) runCatching { Images.cover(url, source, 360) }.getOrNull() else null
+        }
+        // The cover's main colour for the "Lesen" button.
+        val accent = remember(coverBitmap) { coverBitmap?.let { Images.accentColor(it) }?.let { Color(it) } }
+        val onAccent = if (accent != null && accent.luminance() > 0.5f) Color.Black else Color.White
         val queue by Downloads.queue.collectAsState()
         val dlProgress by Downloads.progress.collectAsState()
         val ownTags = allTags[Yomu.library.key(sourceId, manga.url)].orEmpty()
@@ -206,6 +237,7 @@ class MangaScreen(private val sourceId: Long, initial: SManga, resume: Boolean =
                     },
                     actions = {
                         IconButton(onClick = ::refresh) { Icon(Icons.Filled.Refresh, "Aktualisieren") }
+                        TextButton(onClick = { nav.push(MigrateScreen(sourceId, manga)) }) { Text("Umziehen") }
                         (source as? HttpSource)?.let { http ->
                             TextButton(onClick = {
                                 val url = app.yomu.core.Domains.rewrite(
@@ -231,11 +263,33 @@ class MangaScreen(private val sourceId: Long, initial: SManga, resume: Boolean =
                 contentPadding = PaddingValues(bottom = 32.dp),
             ) {
                 item {
+                    Box {
+                    // The cover, blurred and faded out, behind the header.
+                    coverBitmap?.let { bmp ->
+                        Image(
+                            bmp.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .matchParentSize()
+                                .blur(28.dp)
+                                .graphicsLayer { alpha = 0.55f }
+                                .drawWithContent {
+                                    drawContent()
+                                    drawRect(
+                                        Brush.verticalGradient(
+                                            0f to Color.Transparent,
+                                            1f to background,
+                                        ),
+                                    )
+                                },
+                        )
+                    }
                     Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         CoverImage(
                             manga.thumbnail_url,
                             source,
-                            Modifier.width(110.dp).height(165.dp).clip(RoundedCornerShape(12.dp)),
+                            Modifier.width(110.dp).height(165.dp).coverTransition(manga.thumbnail_url).clip(RoundedCornerShape(12.dp)),
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(manga.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -263,6 +317,7 @@ class MangaScreen(private val sourceId: Long, initial: SManga, resume: Boolean =
                             )
                         }
                     }
+                    }
                 }
                 item {
                     Row(
@@ -275,15 +330,42 @@ class MangaScreen(private val sourceId: Long, initial: SManga, resume: Boolean =
                             onClick = { (resume ?: first)?.let(::open) },
                             enabled = chapters.isNotEmpty(),
                             modifier = Modifier.weight(1f),
+                            colors = accent?.let { ButtonDefaults.buttonColors(containerColor = it, contentColor = onAccent) }
+                                ?: ButtonDefaults.buttonColors(),
                         ) {
                             Icon(Icons.Filled.PlayArrow, null)
                             Text(if (resume != null) "Weiterlesen" else "Lesen", Modifier.padding(start = 6.dp))
                         }
-                        Button(
-                            onClick = { Yomu.library.toggleFavorite(saved()) },
+                        val heartScale = remember { Animatable(1f) }
+                        val heartScope = rememberCoroutineScope()
+                        val haptics = LocalHapticFeedback.current
+                        OutlinedButton(
+                            onClick = {
+                                val adding = !isFavorite
+                                Yomu.library.toggleFavorite(saved())
+                                if (Yomu.prefs.hapticFeedback.get()) {
+                                    haptics.performHapticFeedback(if (adding) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove)
+                                }
+                                // A little heartbeat when saving.
+                                if (adding) {
+                                    heartScope.launch {
+                                        heartScale.snapTo(0.6f)
+                                        heartScale.animateTo(1.35f, tween(140))
+                                        heartScale.animateTo(1f, spring(dampingRatio = 0.35f, stiffness = Spring.StiffnessMedium))
+                                    }
+                                }
+                            },
                             modifier = Modifier.weight(1f),
                         ) {
-                            Icon(if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, null)
+                            Icon(
+                                if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                null,
+                                tint = if (isFavorite) Color(0xFFE53950) else LocalContentColor.current,
+                                modifier = Modifier.graphicsLayer {
+                                    scaleX = heartScale.value
+                                    scaleY = heartScale.value
+                                },
+                            )
                             Text(if (isFavorite) "Gespeichert" else "Speichern", Modifier.padding(start = 6.dp))
                         }
                     }

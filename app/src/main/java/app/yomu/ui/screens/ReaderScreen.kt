@@ -79,6 +79,9 @@ import app.yomu.ai.VoiceCasting
 import app.yomu.core.Downloads
 import app.yomu.core.Errors
 import app.yomu.core.Images
+import app.yomu.core.Panels
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.graphics.TransformOrigin
@@ -124,6 +127,19 @@ class ReaderScreen(
     // Each comic remembers its own reading mode; new comics start with the default.
     private var mode by mutableStateOf(Yomu.library.readerModeOf(source.id, manga.url) ?: Yomu.prefs.readerMode.get())
     private var autoScrolling by mutableStateOf(false)
+    /** Paged modes: zoom from panel to panel instead of showing whole pages. */
+    private var panelMode by mutableStateOf(false)
+    /** Chapters already reported to AniList in this session. */
+    private val synced = HashSet<String>()
+
+    private fun reportFinished(ch: SChapter) {
+        if (!synced.add(ch.url)) return
+        val readCount = Yomu.library.progressOf(source.id, manga.url).read.size
+        app.yomu.core.AniList.chapterRead(source.id, manga.url, manga.title, ch.chapter_number, readCount)
+    }
+
+    /** Going back a page in panel mode starts at that page's last panel. */
+    private var enterAtEnd = false
     private var current by mutableIntStateOf(0)
     private var initialPage = startPage
     private var preloadJob: Job? = null
@@ -275,6 +291,7 @@ class ReaderScreen(
                     source.id, manga.url, chapter.url, chapter.name, pages.lastIndex, Yomu.prefs.markReadOnFinish.get(),
                     manga.title, manga.thumbnail_url,
                 )
+                if (Yomu.prefs.markReadOnFinish.get()) reportFinished(chapter)
             }
             val left = index
             index = item.chapterIndex
@@ -293,6 +310,7 @@ class ReaderScreen(
         Yomu.library.saveProgress(
             source.id, manga.url, chapter.url, chapter.name, page, finished, manga.title, manga.thumbnail_url,
         )
+        if (finished) reportFinished(chapter)
     }
 
     override fun onDispose() {
@@ -873,7 +891,12 @@ class ReaderScreen(
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val widthPx = with(LocalDensity.current) { maxWidth.roundToPx() }
             val pageContent: @Composable (Int) -> Unit = { i ->
-                if (i < list.size) {
+                if (i < list.size && panelMode) {
+                    PanelPage(list[i], widthPx, rtl, invert, active = pager.currentPage == i) { dir ->
+                        if (dir < 0) enterAtEnd = true
+                        scope.launch { pager.animateScrollToPage((pager.currentPage + dir).coerceIn(0, total - 1)) }
+                    }
+                } else if (i < list.size) {
                     ZoomablePage(onTap = { offset, w ->
                         val third = w / 3f
                         val forwardOnRight = !rtl != invert
@@ -900,6 +923,125 @@ class ReaderScreen(
                     beyondViewportPageCount = 1,
                     modifier = Modifier.fillMaxSize(),
                 ) { Box(Modifier.fillMaxSize().pageTurn(it)) { pageContent(it) } }
+            }
+        }
+    }
+
+    /**
+     * One page in panel mode: zoomed onto the current panel; tapping forward/back moves between
+     * panels and on to the next page after the last one. Pages without clear panels show whole.
+     */
+    @Composable
+    private fun PanelPage(page: Page, widthPx: Int, rtl: Boolean, invert: Boolean, active: Boolean, onPage: (Int) -> Unit) {
+        var bitmap by remember(page) { mutableStateOf<Bitmap?>(null) }
+        var panels by remember(page) { mutableStateOf<List<Panels.Box>>(emptyList()) }
+        var detected by remember(page) { mutableStateOf(false) }
+        var failed by remember(page) { mutableStateOf<String?>(null) }
+        var attempt by remember(page) { mutableIntStateOf(0) }
+        var panel by remember(page) { mutableIntStateOf(0) }
+        val chapterUrl = chapter.url
+
+        LaunchedEffect(page, attempt) {
+            failed = null
+            try {
+                val bmp = Images.pageBitmap(Images.pageFile(source, chapterUrl, page), widthPx) ?: error("Bild kann nicht gelesen werden")
+                bitmap = bmp
+                panels = withContext(Dispatchers.Default) { runCatching { Panels.fromBitmap(bmp, rtl) }.getOrDefault(emptyList()) }
+                detected = true
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                failed = Errors.friendly(e)
+            }
+        }
+        LaunchedEffect(active, detected) {
+            if (active && detected) {
+                panel = if (enterAtEnd) panels.lastIndex.coerceAtLeast(0) else 0
+                enterAtEnd = false
+            }
+        }
+
+        fun step(forward: Boolean) {
+            if (forward) {
+                if (panel < panels.lastIndex) panel++ else onPage(1)
+            } else {
+                if (panel > 0 && panels.isNotEmpty()) panel-- else onPage(-1)
+            }
+        }
+
+        BoxWithConstraints(
+            Modifier
+                .fillMaxSize()
+                .pointerInput(panels, rtl, invert) {
+                    detectTapGestures(onTap = { offset ->
+                        val third = size.width / 3f
+                        val forwardOnRight = !rtl != invert
+                        when {
+                            offset.x < third -> step(!forwardOnRight)
+                            offset.x > third * 2 -> step(forwardOnRight)
+                            else -> menu = !menu
+                        }
+                    })
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            val bmp = bitmap
+            when {
+                bmp != null -> {
+                    val w = constraints.maxWidth.toFloat()
+                    val h = constraints.maxHeight.toFloat()
+                    val fit = minOf(w / bmp.width, h / bmp.height)
+                    val shownW = bmp.width * fit
+                    val shownH = bmp.height * fit
+                    val ox = (w - shownW) / 2f
+                    val oy = (h - shownH) / 2f
+                    val target = panels.getOrNull(panel)
+                    var zoom = 1f
+                    var tx = 0f
+                    var ty = 0f
+                    if (target != null) {
+                        val pw = target.width * shownW
+                        val ph = target.height * shownH
+                        zoom = (minOf(w / pw, h / ph) * 0.95f).coerceIn(1f, 4f)
+                        val cx = ox + (target.left + target.width / 2f) * shownW
+                        val cy = oy + (target.top + target.height / 2f) * shownH
+                        // Scaling happens around the screen centre: move the panel centre there.
+                        tx = (w / 2f - cx) * zoom
+                        ty = (h / 2f - cy) * zoom
+                    }
+                    val spec = tween<Float>(380)
+                    val z by animateFloatAsState(zoom, spec, label = "panel-zoom")
+                    val x by animateFloatAsState(tx, spec, label = "panel-x")
+                    val y by animateFloatAsState(ty, spec, label = "panel-y")
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "Seite ${page.number}",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                            scaleX = z
+                            scaleY = z
+                            translationX = x
+                            translationY = y
+                        },
+                    )
+                    if (panels.size > 1) {
+                        Text(
+                            "Panel ${panel + 1} / ${panels.size}",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .statusBarsPadding()
+                                .padding(8.dp)
+                                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+                failed != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Seite ${page.number}: $failed", color = Color.White)
+                    Button(onClick = { attempt++ }) { Text("Nochmal") }
+                }
+                else -> CircularProgressIndicator()
             }
         }
     }
@@ -1065,6 +1207,14 @@ class ReaderScreen(
                     )
                 }
                 ReaderLightControls()
+                if (!isWebtoon) {
+                    FilterChip(
+                        selected = panelMode,
+                        onClick = { panelMode = !panelMode },
+                        label = { Text("🔲 Panel für Panel") },
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                }
                 if (isWebtoon) {
                     androidx.compose.material3.OutlinedButton(
                         onClick = {
